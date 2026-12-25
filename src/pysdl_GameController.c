@@ -198,8 +198,8 @@ static PyMethodDef PySDL_GameController_methods[] = {
       "count floats.\n"
       "\n"
       "count is 1 to 16 (ValueError otherwise); accelerometer and gyro give\n"
-      "3 values. Readings only update while the sensor is enabled (see\n"
-      "SetSensorEnabled()).\n"
+      "3 values, and values past what the sensor has are 0.0. Readings only\n"
+      "update while the sensor is enabled (see SetSensorEnabled()).\n"
       "\n"
       "Requires SDL >= 2.0.14." },
     { "GetNumTouchpads",       (PyCFunction)PySDL_GameController_GetNumTouchpads,       METH_NOARGS,
@@ -287,8 +287,8 @@ static PyMethodDef PySDL_GameController_methods[] = {
       "Return (timestamp_us, values) for an SDL2.SENSOR_* sensor's latest\n"
       "reading.\n"
       "\n"
-      "values is a tuple of count floats, count 1 to 16 (ValueError\n"
-      "otherwise); timestamp_us is in microseconds.\n"
+      "values is a tuple of count floats as in GetSensorData(), count 1 to\n"
+      "16 (ValueError otherwise); timestamp_us is in microseconds.\n"
       "\n"
       "Requires SDL >= 2.26.0." },
 #endif
@@ -322,13 +322,40 @@ PyTypeObject PySDL_GameController_Type = {
                     "IsGameController() accepts. An owned handle: Close() or dropping\n"
                     "the object closes it. SDL counts opens, so several handles to one\n"
                     "device (see GameControllerFromInstanceID(), GetJoystick()) are\n"
-                    "independent. Once closed, methods raise SDL2.error, except\n"
-                    "Attached(), HasLED(), HasRumble() and HasRumbleTriggers(), which\n"
-                    "return False.",
+                    "independent. Stopping the game-controller or joystick subsystem\n"
+                    "(Quit(), QuitSubSystem()) closes every GameController. Once\n"
+                    "closed, methods raise SDL2.error, except Attached(), HasLED(),\n"
+                    "HasRumble() and HasRumbleTriggers(), which return False.",
     .tp_methods   = PySDL_GameController_methods,
     .tp_init      = (initproc)PySDL_GameController_Type_init,
     .tp_new       = PyType_GenericNew
 };
+
+// GIL rule (see pysdl_Joystick.c): game-controller calls take SDL's joystick
+// lock, which SDL holds while calling virtual-joystick callbacks and pushing
+// events that reach Python, so they run with the GIL released (UNLOCKED).
+// Nothing inside an UNLOCKED block may touch a Python object, and a string SDL
+// returns is copied (_dup) before the block ends.
+#define UNLOCKED(stmt) do { Py_BEGIN_ALLOW_THREADS stmt; Py_END_ALLOW_THREADS } while(0)
+
+// Every live GameController wrapper. When the game-controller subsystem stops
+// (or the joystick subsystem under it), SDL frees every controller, so
+// PySDL_CheckGameControllersGone() nulls them all.
+static PySDL_Registry _controllers;
+
+// A copy of a string SDL returned, or NULL.
+static char * _dup(const char *text) {
+    return text ? SDL_strdup(text) : NULL;
+}
+
+// Close self's controller, if open, with the GIL released.
+static void _close(PySDL_GameController *self) {
+    SDL_GameController *gc = self->controller;
+    self->controller = NULL;
+    if(NULL != gc) {
+        UNLOCKED(SDL_GameControllerClose(gc));
+    }
+}
 
 static int PySDL_GameController_Type_init(PySDL_GameController *self, PyObject *args, PyObject *kwds) {
     int index = -1;
@@ -337,22 +364,25 @@ static int PySDL_GameController_Type_init(PySDL_GameController *self, PyObject *
     }
 
     self->controller = NULL;
+    if(0 > PySDL_RegistryAdd(&_controllers, (PyObject *)self)) {
+        return -1;
+    }
 
     if(index >= 0) {
-        self->controller = SDL_GameControllerOpen(index);
-        if(NULL == self->controller) {
+        SDL_GameController *gc;
+        UNLOCKED(gc = SDL_GameControllerOpen(index));
+        if(NULL == gc) {
             PyErr_SetString(pysdl_Error, SDL_GetError());
             return -1;
         }
+        self->controller = gc;
     }
     return 0;
 }
 
 static void PySDL_GameController_Type_dealloc(PySDL_GameController *self) {
-    if(NULL != self->controller) {
-        SDL_GameControllerClose(self->controller);
-        self->controller = NULL;
-    }
+    PySDL_RegistryRemove(&_controllers, (PyObject *)self);
+    _close(self);
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
@@ -364,11 +394,15 @@ static SDL_GameController * _gc(PySDL_GameController *self) {
     return self->controller;
 }
 
-// Parse a METH_O int argument alongside the open-controller guard.
+// Parse a METH_O int argument after the open-controller guard (which, if it
+// fails, has already set the exception).
 static SDL_GameController * _gc_int(PySDL_GameController *self, PyObject *arg, int *out) {
     SDL_GameController *gc = _gc(self);
+    if(NULL == gc) {
+        return NULL;
+    }
     long value = PyLong_AsLong(arg);
-    if(NULL == gc || (-1 == value && PyErr_Occurred())) {
+    if(-1 == value && PyErr_Occurred()) {
         return NULL;
     }
     *out = (int)value;
@@ -383,7 +417,7 @@ static PyObject * _str_or_none(const char *text) {
     return PyUnicode_FromString(text);
 }
 
-// An SDL_malloc'd mapping string -> str (freed) or None.
+// An SDL_malloc'd string (a mapping, or a _dup copy) -> str (freed) or None.
 static PyObject * _take_mapping(char *mapping) {
     if(NULL == mapping) {
         Py_RETURN_NONE;
@@ -396,52 +430,81 @@ static PyObject * _take_mapping(char *mapping) {
 static PyObject * PySDL_GameController_Name(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
     if(NULL == gc) return NULL;
-    const char *name = SDL_GameControllerName(gc);
-    return PyUnicode_FromString(name ? name : "");
+    char *name;
+    UNLOCKED(name = _dup(SDL_GameControllerName(gc)));
+    return name ? _take_mapping(name) : PyUnicode_FromString("");
 }
 
 static PyObject * PySDL_GameController_Attached(PySDL_GameController *self, PyObject *ign) {
-    return PyBool_FromLong(self->controller && SDL_GameControllerGetAttached(self->controller));
+    SDL_GameController *gc = self->controller;
+    SDL_bool attached = SDL_FALSE;
+    if(NULL != gc) {
+        UNLOCKED(attached = SDL_GameControllerGetAttached(gc));
+    }
+    return PyBool_FromLong(attached);
 }
 
 static PyObject * PySDL_GameController_GetAxis(PySDL_GameController *self, PyObject *arg) {
-    SDL_GameController *gc = _gc(self);
-    long axis = PyLong_AsLong(arg);
-    if(NULL == gc || (-1 == axis && PyErr_Occurred())) {
-        return NULL;
-    }
-    return PyLong_FromLong(SDL_GameControllerGetAxis(gc, (SDL_GameControllerAxis)axis));
+    int axis;
+    SDL_GameController *gc = _gc_int(self, arg, &axis);
+    if(NULL == gc) return NULL;
+    Sint16 value;
+    UNLOCKED(value = SDL_GameControllerGetAxis(gc, (SDL_GameControllerAxis)axis));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_GameController_GetButton(PySDL_GameController *self, PyObject *arg) {
-    SDL_GameController *gc = _gc(self);
-    long button = PyLong_AsLong(arg);
-    if(NULL == gc || (-1 == button && PyErr_Occurred())) {
-        return NULL;
-    }
-    return PyBool_FromLong(SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)button));
+    int button;
+    SDL_GameController *gc = _gc_int(self, arg, &button);
+    if(NULL == gc) return NULL;
+    Uint8 pressed;
+    UNLOCKED(pressed = SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)button));
+    return PyBool_FromLong(pressed);
 }
 
 static PyObject * PySDL_GameController_Mapping(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
     if(NULL == gc) return NULL;
-    return _take_mapping(SDL_GameControllerMapping(gc));
+    char *mapping;
+    UNLOCKED(mapping = SDL_GameControllerMapping(gc));
+    return _take_mapping(mapping);
 }
 
-// The controller's joystick as an owned Joystick: re-opening it by device index
-// bumps SDL's refcount, so it stays valid after the controller is closed (a
-// borrowed pointer would dangle). None if the device is no longer attached.
+// The controller's joystick as a new, owned Joystick: re-opening it by device
+// index bumps SDL's refcount, so it stays valid after the controller is closed
+// (a borrowed pointer would dangle). The lookup and the open share one hold of
+// the joystick lock, so the index can't shift in between. None if the device
+// is no longer attached.
+static PyObject * _reopen_joystick(SDL_GameController *controller) {
+    PySDL_Joystick *wrapper = (PySDL_Joystick *)PySDL_New(&PySDL_Joystick_Type);
+    if(NULL == wrapper) {
+        return NULL;
+    }
+    int index = -1;
+    SDL_Joystick *opened = NULL;
+    UNLOCKED(
+        SDL_LockJoysticks();
+        SDL_Joystick *joystick = SDL_GameControllerGetJoystick(controller);
+        index = joystick ? PySDL_JoystickIndexForInstance(SDL_JoystickInstanceID(joystick)) : -1;
+        opened = (0 <= index) ? SDL_JoystickOpen(index) : NULL;
+        SDL_UnlockJoysticks());
+    if(NULL == opened) {
+        Py_DECREF(wrapper);
+        if(0 > index) {
+            SDL_ClearError();
+            Py_RETURN_NONE;
+        }
+        PyErr_SetString(pysdl_Error, SDL_GetError());
+        return NULL;
+    }
+    wrapper->joystick = opened;
+    return (PyObject *)wrapper;
+}
+
 static PyObject * PySDL_GameController_GetJoystick(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
     if(NULL == gc) return NULL;
-
-    SDL_Joystick *joystick = SDL_GameControllerGetJoystick(gc);
-    int index = joystick ? PySDL_JoystickIndexForInstance(SDL_JoystickInstanceID(joystick)) : -1;
-    if(0 > index) {
-        SDL_ClearError();
-        Py_RETURN_NONE;
-    }
-    return PyObject_CallFunction((PyObject *)&PySDL_Joystick_Type, "i", index);
+    return _reopen_joystick(gc);
 }
 
 // -> None (unbound), (BINDTYPE_BUTTON, button), (BINDTYPE_AXIS, axis) or
@@ -462,13 +525,19 @@ static PyObject * _bind_to_py(SDL_GameControllerButtonBind bind) {
 static PyObject * PySDL_GameController_GetBindForAxis(PySDL_GameController *self, PyObject *arg) {
     int axis;
     SDL_GameController *gc = _gc_int(self, arg, &axis);
-    return gc ? _bind_to_py(SDL_GameControllerGetBindForAxis(gc, (SDL_GameControllerAxis)axis)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_GameControllerButtonBind bind;
+    UNLOCKED(bind = SDL_GameControllerGetBindForAxis(gc, (SDL_GameControllerAxis)axis));
+    return _bind_to_py(bind);
 }
 
 static PyObject * PySDL_GameController_GetBindForButton(PySDL_GameController *self, PyObject *arg) {
     int button;
     SDL_GameController *gc = _gc_int(self, arg, &button);
-    return gc ? _bind_to_py(SDL_GameControllerGetBindForButton(gc, (SDL_GameControllerButton)button)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_GameControllerButtonBind bind;
+    UNLOCKED(bind = SDL_GameControllerGetBindForButton(gc, (SDL_GameControllerButton)button));
+    return _bind_to_py(bind);
 }
 
 static PyObject * PySDL_GameController_Rumble(PySDL_GameController *self, PyObject *args) {
@@ -477,28 +546,42 @@ static PyObject * PySDL_GameController_Rumble(PySDL_GameController *self, PyObje
     if(NULL == gc || !PyArg_ParseTuple(args, "III", &low, &high, &ms)) {
         return NULL;
     }
-    return PyBool_FromLong(0 == SDL_GameControllerRumble(gc, (Uint16)low, (Uint16)high, ms));
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerRumble(gc, (Uint16)low, (Uint16)high, ms));
+    return PyBool_FromLong(0 == rc);
 }
 
 static PyObject * PySDL_GameController_GetVendor(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetVendor(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_GameControllerGetVendor(gc));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_GameController_GetProduct(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetProduct(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_GameControllerGetProduct(gc));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_GameController_GetProductVersion(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetProductVersion(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_GameControllerGetProductVersion(gc));
+    return PyLong_FromLong(value);
 }
 
 #if SDL_VERSION_ATLEAST(2,0,9)
 static PyObject * PySDL_GameController_GetPlayerIndex(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetPlayerIndex(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    int player;
+    UNLOCKED(player = SDL_GameControllerGetPlayerIndex(gc));
+    return PyLong_FromLong(player);
 }
 #endif
 
@@ -507,13 +590,16 @@ static PyObject * PySDL_GameController_SetPlayerIndex(PySDL_GameController *self
     int player;
     SDL_GameController *gc = _gc_int(self, arg, &player);
     if(NULL == gc) return NULL;
-    SDL_GameControllerSetPlayerIndex(gc, player);
+    UNLOCKED(SDL_GameControllerSetPlayerIndex(gc, player));
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_GameController_GetType(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetType(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_GameControllerType type;
+    UNLOCKED(type = SDL_GameControllerGetType(gc));
+    return PyLong_FromLong(type);
 }
 #endif
 
@@ -524,7 +610,9 @@ static PyObject * PySDL_GameController_RumbleTriggers(PySDL_GameController *self
     if(NULL == gc || !PyArg_ParseTuple(args, "III", &left, &right, &ms)) {
         return NULL;
     }
-    return PyBool_FromLong(0 == SDL_GameControllerRumbleTriggers(gc, (Uint16)left, (Uint16)right, ms));
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerRumbleTriggers(gc, (Uint16)left, (Uint16)right, ms));
+    return PyBool_FromLong(0 == rc);
 }
 
 static PyObject * PySDL_GameController_SetLED(PySDL_GameController *self, PyObject *args) {
@@ -533,34 +621,53 @@ static PyObject * PySDL_GameController_SetLED(PySDL_GameController *self, PyObje
     if(NULL == gc || !PyArg_ParseTuple(args, "bbb", &r, &g, &b)) {
         return NULL;
     }
-    return PyBool_FromLong(0 == SDL_GameControllerSetLED(gc, r, g, b));
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerSetLED(gc, r, g, b));
+    return PyBool_FromLong(0 == rc);
 }
 
 static PyObject * PySDL_GameController_HasLED(PySDL_GameController *self, PyObject *ign) {
-    return PyBool_FromLong(self->controller && SDL_GameControllerHasLED(self->controller));
+    SDL_GameController *gc = self->controller;
+    SDL_bool has = SDL_FALSE;
+    if(NULL != gc) {
+        UNLOCKED(has = SDL_GameControllerHasLED(gc));
+    }
+    return PyBool_FromLong(has);
 }
 
 static PyObject * PySDL_GameController_HasAxis(PySDL_GameController *self, PyObject *arg) {
     int axis;
     SDL_GameController *gc = _gc_int(self, arg, &axis);
-    return gc ? PyBool_FromLong(SDL_GameControllerHasAxis(gc, (SDL_GameControllerAxis)axis)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_bool has;
+    UNLOCKED(has = SDL_GameControllerHasAxis(gc, (SDL_GameControllerAxis)axis));
+    return PyBool_FromLong(has);
 }
 
 static PyObject * PySDL_GameController_HasButton(PySDL_GameController *self, PyObject *arg) {
     int button;
     SDL_GameController *gc = _gc_int(self, arg, &button);
-    return gc ? PyBool_FromLong(SDL_GameControllerHasButton(gc, (SDL_GameControllerButton)button)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_bool has;
+    UNLOCKED(has = SDL_GameControllerHasButton(gc, (SDL_GameControllerButton)button));
+    return PyBool_FromLong(has);
 }
 
 static PyObject * PySDL_GameController_GetSerial(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? _str_or_none(SDL_GameControllerGetSerial(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    char *serial;
+    UNLOCKED(serial = _dup(SDL_GameControllerGetSerial(gc)));
+    return _take_mapping(serial);
 }
 
 static PyObject * PySDL_GameController_HasSensor(PySDL_GameController *self, PyObject *arg) {
     int type;
     SDL_GameController *gc = _gc_int(self, arg, &type);
-    return gc ? PyBool_FromLong(SDL_GameControllerHasSensor(gc, (SDL_SensorType)type)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_bool has;
+    UNLOCKED(has = SDL_GameControllerHasSensor(gc, (SDL_SensorType)type));
+    return PyBool_FromLong(has);
 }
 
 static PyObject * PySDL_GameController_SetSensorEnabled(PySDL_GameController *self, PyObject *args) {
@@ -569,7 +676,9 @@ static PyObject * PySDL_GameController_SetSensorEnabled(PySDL_GameController *se
     if(NULL == gc || !PyArg_ParseTuple(args, "ip", &type, &enabled)) {
         return NULL;
     }
-    if(0 > SDL_GameControllerSetSensorEnabled(gc, (SDL_SensorType)type, enabled ? SDL_TRUE : SDL_FALSE)) {
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerSetSensorEnabled(gc, (SDL_SensorType)type, enabled ? SDL_TRUE : SDL_FALSE));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -579,7 +688,10 @@ static PyObject * PySDL_GameController_SetSensorEnabled(PySDL_GameController *se
 static PyObject * PySDL_GameController_IsSensorEnabled(PySDL_GameController *self, PyObject *arg) {
     int type;
     SDL_GameController *gc = _gc_int(self, arg, &type);
-    return gc ? PyBool_FromLong(SDL_GameControllerIsSensorEnabled(gc, (SDL_SensorType)type)) : NULL;
+    if(NULL == gc) return NULL;
+    SDL_bool enabled;
+    UNLOCKED(enabled = SDL_GameControllerIsSensorEnabled(gc, (SDL_SensorType)type));
+    return PyBool_FromLong(enabled);
 }
 
 static PyObject * _floats_to_tuple(const float *values, int count) {
@@ -610,15 +722,18 @@ static int _sensor_args(PyObject *args, PyObject *kwds, int *type, int *count) {
     return 1;
 }
 
-// GetSensorData(type, count=3) -> tuple of `count` floats
+// GetSensorData(type, count=3) -> tuple of `count` floats. SDL copies only the
+// values the sensor has (3 for a controller's), so the rest stay 0.0.
 static PyObject * PySDL_GameController_GetSensorData(PySDL_GameController *self, PyObject *args, PyObject *kwds) {
     int type, count = 3;
     SDL_GameController *gc = _gc(self);
     if(NULL == gc || !_sensor_args(args, kwds, &type, &count)) {
         return NULL;
     }
-    float values[16];
-    if(0 > SDL_GameControllerGetSensorData(gc, (SDL_SensorType)type, values, count)) {
+    float values[16] = { 0 };
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerGetSensorData(gc, (SDL_SensorType)type, values, count));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -627,14 +742,18 @@ static PyObject * PySDL_GameController_GetSensorData(PySDL_GameController *self,
 
 static PyObject * PySDL_GameController_GetNumTouchpads(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetNumTouchpads(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    int count;
+    UNLOCKED(count = SDL_GameControllerGetNumTouchpads(gc));
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_GameController_GetNumTouchpadFingers(PySDL_GameController *self, PyObject *arg) {
     int touchpad;
     SDL_GameController *gc = _gc_int(self, arg, &touchpad);
     if(NULL == gc) return NULL;
-    int count = SDL_GameControllerGetNumTouchpadFingers(gc, touchpad);
+    int count;
+    UNLOCKED(count = SDL_GameControllerGetNumTouchpadFingers(gc, touchpad));
     if(0 > count) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
@@ -651,7 +770,9 @@ static PyObject * PySDL_GameController_GetTouchpadFinger(PySDL_GameController *s
     }
     Uint8 state = 0;
     float x = 0, y = 0, pressure = 0;
-    if(0 > SDL_GameControllerGetTouchpadFinger(gc, touchpad, finger, &state, &x, &y, &pressure)) {
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerGetTouchpadFinger(gc, touchpad, finger, &state, &x, &y, &pressure));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -663,7 +784,10 @@ static PyObject * PySDL_GameController_GetTouchpadFinger(PySDL_GameController *s
 static PyObject * PySDL_GameController_GetSensorDataRate(PySDL_GameController *self, PyObject *arg) {
     int type;
     SDL_GameController *gc = _gc_int(self, arg, &type);
-    return gc ? PyFloat_FromDouble(SDL_GameControllerGetSensorDataRate(gc, (SDL_SensorType)type)) : NULL;
+    if(NULL == gc) return NULL;
+    float rate;
+    UNLOCKED(rate = SDL_GameControllerGetSensorDataRate(gc, (SDL_SensorType)type));
+    return PyFloat_FromDouble(rate);
 }
 
 static PyObject * PySDL_GameController_SendEffect(PySDL_GameController *self, PyObject *arg) {
@@ -673,7 +797,8 @@ static PyObject * PySDL_GameController_SendEffect(PySDL_GameController *self, Py
     if(0 > PyObject_GetBuffer(arg, &data, PyBUF_SIMPLE)) {
         return NULL;
     }
-    int rc = SDL_GameControllerSendEffect(gc, data.buf, (int)data.len);
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerSendEffect(gc, data.buf, (int)data.len));
     PyBuffer_Release(&data);
     return PyBool_FromLong(0 == rc);
 }
@@ -681,50 +806,75 @@ static PyObject * PySDL_GameController_SendEffect(PySDL_GameController *self, Py
 
 #if SDL_VERSION_ATLEAST(2,0,18)
 static PyObject * PySDL_GameController_HasRumble(PySDL_GameController *self, PyObject *ign) {
-    return PyBool_FromLong(self->controller && SDL_GameControllerHasRumble(self->controller));
+    SDL_GameController *gc = self->controller;
+    SDL_bool has = SDL_FALSE;
+    if(NULL != gc) {
+        UNLOCKED(has = SDL_GameControllerHasRumble(gc));
+    }
+    return PyBool_FromLong(has);
 }
 
 static PyObject * PySDL_GameController_HasRumbleTriggers(PySDL_GameController *self, PyObject *ign) {
-    return PyBool_FromLong(self->controller && SDL_GameControllerHasRumbleTriggers(self->controller));
+    SDL_GameController *gc = self->controller;
+    SDL_bool has = SDL_FALSE;
+    if(NULL != gc) {
+        UNLOCKED(has = SDL_GameControllerHasRumbleTriggers(gc));
+    }
+    return PyBool_FromLong(has);
 }
 
 // Apple platforms only; None elsewhere.
 static PyObject * PySDL_GameController_GetAppleSFSymbolsNameForButton(PySDL_GameController *self, PyObject *arg) {
     int button;
     SDL_GameController *gc = _gc_int(self, arg, &button);
-    return gc ? _str_or_none(SDL_GameControllerGetAppleSFSymbolsNameForButton(gc, (SDL_GameControllerButton)button)) : NULL;
+    if(NULL == gc) return NULL;
+    char *name;
+    UNLOCKED(name = _dup(SDL_GameControllerGetAppleSFSymbolsNameForButton(gc, (SDL_GameControllerButton)button)));
+    return _take_mapping(name);
 }
 
 static PyObject * PySDL_GameController_GetAppleSFSymbolsNameForAxis(PySDL_GameController *self, PyObject *arg) {
     int axis;
     SDL_GameController *gc = _gc_int(self, arg, &axis);
-    return gc ? _str_or_none(SDL_GameControllerGetAppleSFSymbolsNameForAxis(gc, (SDL_GameControllerAxis)axis)) : NULL;
+    if(NULL == gc) return NULL;
+    char *name;
+    UNLOCKED(name = _dup(SDL_GameControllerGetAppleSFSymbolsNameForAxis(gc, (SDL_GameControllerAxis)axis)));
+    return _take_mapping(name);
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,24,0)
 static PyObject * PySDL_GameController_GetFirmwareVersion(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromLong(SDL_GameControllerGetFirmwareVersion(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_GameControllerGetFirmwareVersion(gc));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_GameController_Path(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? _str_or_none(SDL_GameControllerPath(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    char *path;
+    UNLOCKED(path = _dup(SDL_GameControllerPath(gc)));
+    return _take_mapping(path);
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,26,0)
-// GetSensorDataWithTimestamp(type, count=3) -> (timestamp_us, (floats...))
+// GetSensorDataWithTimestamp(type, count=3) -> (timestamp_us, (floats...));
+// values the sensor doesn't have are 0.0, as in GetSensorData().
 static PyObject * PySDL_GameController_GetSensorDataWithTimestamp(PySDL_GameController *self, PyObject *args, PyObject *kwds) {
     int type, count = 3;
     SDL_GameController *gc = _gc(self);
     if(NULL == gc || !_sensor_args(args, kwds, &type, &count)) {
         return NULL;
     }
-    float values[16];
+    float values[16] = { 0 };
     Uint64 timestamp = 0;
-    if(0 > SDL_GameControllerGetSensorDataWithTimestamp(gc, (SDL_SensorType)type, &timestamp, values, count)) {
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerGetSensorDataWithTimestamp(gc, (SDL_SensorType)type, &timestamp, values, count));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -740,15 +890,15 @@ static PyObject * PySDL_GameController_GetSensorDataWithTimestamp(PySDL_GameCont
 // The Steam Input handle (an InputHandle_t), or 0 when not driven by Steam.
 static PyObject * PySDL_GameController_GetSteamHandle(PySDL_GameController *self, PyObject *ign) {
     SDL_GameController *gc = _gc(self);
-    return gc ? PyLong_FromUnsignedLongLong(SDL_GameControllerGetSteamHandle(gc)) : NULL;
+    if(NULL == gc) return NULL;
+    Uint64 handle;
+    UNLOCKED(handle = SDL_GameControllerGetSteamHandle(gc));
+    return PyLong_FromUnsignedLongLong(handle);
 }
 #endif
 
 static PyObject * PySDL_GameController_Close(PySDL_GameController *self, PyObject *ign) {
-    if(NULL != self->controller) {
-        SDL_GameControllerClose(self->controller);
-        self->controller = NULL;
-    }
+    _close(self);
     Py_RETURN_NONE;
 }
 
@@ -765,35 +915,65 @@ static int _int_arg(PyObject *arg, int *out) {
     return 1;
 }
 
-// A new, owned wrapper for an already-open controller (re-opening by device
-// index bumps SDL's refcount), or None when nothing with that id is open.
-static PyObject * _wrap_open_controller(SDL_GameController *gc) {
-    if(NULL == gc) {
-        Py_RETURN_NONE;
+// SDL's lookups of an open controller, called under the joystick lock.
+static SDL_GameController * _by_instance(int id) {
+    return SDL_GameControllerFromInstanceID(id);
+}
+
+#if SDL_VERSION_ATLEAST(2,0,12)
+static SDL_GameController * _by_player(int player) {
+    return SDL_GameControllerFromPlayerIndex(player);
+}
+#endif
+
+// A new, owned wrapper for the open controller `lookup(key)` finds (re-opening
+// by device index bumps SDL's refcount), or None when nothing is found. The
+// lookup and the open share one hold of the joystick lock, so the controller
+// found can't be closed, or the index shift, in between.
+static PyObject * _reopen_controller(SDL_GameController * (*lookup)(int), int key) {
+    PySDL_GameController *wrapper = (PySDL_GameController *)PySDL_New(&PySDL_GameController_Type);
+    if(NULL == wrapper) {
+        return NULL;
     }
-    SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gc));
-    int index = PySDL_JoystickIndexForInstance(id);
-    if(0 > index) {
-        Py_RETURN_NONE;
+    int index = -1;
+    SDL_GameController *opened = NULL;
+    UNLOCKED(
+        SDL_LockJoysticks();
+        SDL_GameController *found = lookup(key);
+        SDL_Joystick *joystick = found ? SDL_GameControllerGetJoystick(found) : NULL;
+        index = joystick ? PySDL_JoystickIndexForInstance(SDL_JoystickInstanceID(joystick)) : -1;
+        opened = (0 <= index) ? SDL_GameControllerOpen(index) : NULL;
+        SDL_UnlockJoysticks());
+    if(NULL == opened) {
+        Py_DECREF(wrapper);
+        if(0 > index) {
+            Py_RETURN_NONE;
+        }
+        PyErr_SetString(pysdl_Error, SDL_GetError());
+        return NULL;
     }
-    return PyObject_CallFunction((PyObject *)&PySDL_GameController_Type, "i", index);
+    wrapper->controller = opened;
+    return (PyObject *)wrapper;
 }
 
 static PyObject * PySDL_IsGameController(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_int_arg(arg, &index)) {
         return NULL;
     }
-    return PyBool_FromLong(SDL_IsGameController((int)index));
+    SDL_bool is_controller;
+    UNLOCKED(is_controller = SDL_IsGameController(index));
+    return PyBool_FromLong(is_controller);
 }
 
 static PyObject * PySDL_GameControllerNameForIndex(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_int_arg(arg, &index)) {
         return NULL;
     }
-    const char *name = SDL_GameControllerNameForIndex((int)index);
-    return PyUnicode_FromString(name ? name : "");
+    char *name;
+    UNLOCKED(name = _dup(SDL_GameControllerNameForIndex(index)));
+    return name ? _take_mapping(name) : PyUnicode_FromString("");
 }
 
 static PyObject * PySDL_GameControllerAddMapping(PyObject *self, PyObject *arg) {
@@ -801,7 +981,8 @@ static PyObject * PySDL_GameControllerAddMapping(PyObject *self, PyObject *arg) 
     if(NULL == mapping) {
         return NULL;
     }
-    int rc = SDL_GameControllerAddMapping(mapping);
+    int rc;
+    UNLOCKED(rc = SDL_GameControllerAddMapping(mapping));
     if(-1 == rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
@@ -817,15 +998,16 @@ static PyObject * PySDL_GameControllerAddMappingsFromFile(PyObject *self, PyObje
         if(0 > PyObject_GetBuffer(arg, &buffer, PyBUF_SIMPLE)) {
             return NULL;
         }
-        SDL_RWops *rw = SDL_RWFromConstMem(buffer.buf, (int)buffer.len);
-        rc = rw ? SDL_GameControllerAddMappingsFromRW(rw, 1) : -1;
+        UNLOCKED(
+            SDL_RWops *rw = SDL_RWFromConstMem(buffer.buf, (int)buffer.len);
+            rc = rw ? SDL_GameControllerAddMappingsFromRW(rw, 1) : -1);
         PyBuffer_Release(&buffer);
     } else {
         const char *path = PyUnicode_AsUTF8(arg);
         if(NULL == path) {
             return NULL;
         }
-        rc = SDL_GameControllerAddMappingsFromFile(path);
+        UNLOCKED(rc = SDL_GameControllerAddMappingsFromFile(path));
     }
     if(-1 == rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
@@ -835,7 +1017,7 @@ static PyObject * PySDL_GameControllerAddMappingsFromFile(PyObject *self, PyObje
 }
 
 static PyObject * PySDL_GameControllerUpdate(PyObject *self, PyObject *ign) {
-    SDL_GameControllerUpdate();
+    UNLOCKED(SDL_GameControllerUpdate());
     Py_RETURN_NONE;
 }
 
@@ -844,26 +1026,39 @@ static PyObject * PySDL_GameControllerEventState(PyObject *self, PyObject *args)
     if(!PyArg_ParseTuple(args, "|i", &state)) {
         return NULL;
     }
-    return PyLong_FromLong(SDL_GameControllerEventState(state));
+    UNLOCKED(state = SDL_GameControllerEventState(state));  // can flush the event queue
+    return PyLong_FromLong(state);
 }
 
 static PyObject * PySDL_GameControllerFromInstanceID(PyObject *self, PyObject *arg) {
     int id;
-    return _int_arg(arg, &id) ? _wrap_open_controller(SDL_GameControllerFromInstanceID(id)) : NULL;
+    return _int_arg(arg, &id) ? _reopen_controller(_by_instance, id) : NULL;
 }
 
 static PyObject * PySDL_GameControllerMappingForGUID(PyObject *self, PyObject *arg) {
     SDL_JoystickGUID guid;
-    return PyToGUID(arg, &guid) ? _take_mapping(SDL_GameControllerMappingForGUID(guid)) : NULL;
+    if(!PyToGUID(arg, &guid)) {
+        return NULL;
+    }
+    char *mapping;
+    UNLOCKED(mapping = SDL_GameControllerMappingForGUID(guid));
+    return _take_mapping(mapping);
 }
 
 static PyObject * PySDL_GameControllerNumMappings(PyObject *self, PyObject *ign) {
-    return PyLong_FromLong(SDL_GameControllerNumMappings());
+    int count;
+    UNLOCKED(count = SDL_GameControllerNumMappings());
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_GameControllerMappingForIndex(PyObject *self, PyObject *arg) {
     int index;
-    return _int_arg(arg, &index) ? _take_mapping(SDL_GameControllerMappingForIndex(index)) : NULL;
+    if(!_int_arg(arg, &index)) {
+        return NULL;
+    }
+    char *mapping;
+    UNLOCKED(mapping = SDL_GameControllerMappingForIndex(index));
+    return _take_mapping(mapping);
 }
 
 static PyObject * PySDL_GameControllerGetAxisFromString(PyObject *self, PyObject *arg) {
@@ -889,26 +1084,41 @@ static PyObject * PySDL_GameControllerGetStringForButton(PyObject *self, PyObjec
 #if SDL_VERSION_ATLEAST(2,0,9)
 static PyObject * PySDL_GameControllerMappingForDeviceIndex(PyObject *self, PyObject *arg) {
     int index;
-    return _int_arg(arg, &index) ? _take_mapping(SDL_GameControllerMappingForDeviceIndex(index)) : NULL;
+    if(!_int_arg(arg, &index)) {
+        return NULL;
+    }
+    char *mapping;
+    UNLOCKED(mapping = SDL_GameControllerMappingForDeviceIndex(index));
+    return _take_mapping(mapping);
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,0,12)
 static PyObject * PySDL_GameControllerFromPlayerIndex(PyObject *self, PyObject *arg) {
     int player;
-    return _int_arg(arg, &player) ? _wrap_open_controller(SDL_GameControllerFromPlayerIndex(player)) : NULL;
+    return _int_arg(arg, &player) ? _reopen_controller(_by_player, player) : NULL;
 }
 
 static PyObject * PySDL_GameControllerTypeForIndex(PyObject *self, PyObject *arg) {
     int index;
-    return _int_arg(arg, &index) ? PyLong_FromLong(SDL_GameControllerTypeForIndex(index)) : NULL;
+    if(!_int_arg(arg, &index)) {
+        return NULL;
+    }
+    SDL_GameControllerType type;
+    UNLOCKED(type = SDL_GameControllerTypeForIndex(index));
+    return PyLong_FromLong(type);
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,24,0)
 static PyObject * PySDL_GameControllerPathForIndex(PyObject *self, PyObject *arg) {
     int index;
-    return _int_arg(arg, &index) ? _str_or_none(SDL_GameControllerPathForIndex(index)) : NULL;
+    if(!_int_arg(arg, &index)) {
+        return NULL;
+    }
+    char *path;
+    UNLOCKED(path = _dup(SDL_GameControllerPathForIndex(index)));
+    return _take_mapping(path);
 }
 #endif
 
@@ -1012,3 +1222,15 @@ PyMethodDef pysdl_gamecontroller_methods[] = {
 #endif
     { NULL }
 };
+
+// SDL_GameControllerQuit closes and frees every controller. Quitting only the
+// joystick subsystem under a running game-controller one is possible too, and
+// frees the joysticks the controllers sit on, so either one stopping counts.
+void PySDL_CheckGameControllersGone(void) {
+    if(SDL_WasInit(SDL_INIT_GAMECONTROLLER) && SDL_WasInit(SDL_INIT_JOYSTICK)) {
+        return;
+    }
+    for(Py_ssize_t idx = 0; idx < _controllers.len; ++idx) {
+        ((PySDL_GameController *)_controllers.items[idx])->controller = NULL;
+    }
+}

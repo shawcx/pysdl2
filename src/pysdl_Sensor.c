@@ -61,11 +61,39 @@ PyTypeObject PySDL_Sensor_Type = {
                     "Open sensor number device_index (0 to NumSensors() - 1).\n"
                     "\n"
                     "SensorFromInstanceID() also returns one. The sensor is closed by\n"
-                    "Close() or when the object is dropped.",
+                    "Close() or when the object is dropped, and stopping the sensor\n"
+                    "subsystem (Quit(), QuitSubSystem()) closes every Sensor; other\n"
+                    "methods then raise SDL2.error.",
     .tp_methods   = PySDL_Sensor_methods,
     .tp_init      = (initproc)PySDL_Sensor_Type_init,
     .tp_new       = PyType_GenericNew
 };
+
+// GIL rule: SDL pushes sensor events (which reach Python event watchers) while
+// holding its sensor lock, and most sensor calls take that lock (all of them
+// under sdl2-compat), so they run with the GIL released (UNLOCKED), or a thread
+// updating sensors deadlocks against us. Nothing inside an UNLOCKED block may
+// touch a Python object; a string SDL returns is copied before it ends.
+#define UNLOCKED(stmt) do { Py_BEGIN_ALLOW_THREADS stmt; Py_END_ALLOW_THREADS } while(0)
+
+// Every live Sensor wrapper. When the sensor subsystem stops, SDL closes and
+// frees every sensor, so PySDL_CheckSensorsGone() nulls them all.
+static PySDL_Registry _sensors;
+
+// A copy of a string SDL returned, or NULL.
+static char * _dup(const char *text) {
+    return text ? SDL_strdup(text) : NULL;
+}
+
+// A _dup'd name -> str (freed), or "" for NULL.
+static PyObject * _take_name(char *name) {
+    if(NULL == name) {
+        return PyUnicode_FromString("");
+    }
+    PyObject *result = PyUnicode_FromString(name);
+    SDL_free(name);
+    return result;
+}
 
 static int PySDL_Sensor_Type_init(PySDL_Sensor *self, PyObject *args, PyObject *kwds) {
     int index = -1;
@@ -73,21 +101,33 @@ static int PySDL_Sensor_Type_init(PySDL_Sensor *self, PyObject *args, PyObject *
         return -1;
     }
     self->sensor = NULL;
+    if(0 > PySDL_RegistryAdd(&_sensors, (PyObject *)self)) {
+        return -1;
+    }
     if(index >= 0) {
-        self->sensor = SDL_SensorOpen(index);
-        if(NULL == self->sensor) {
+        SDL_Sensor *sensor;
+        UNLOCKED(sensor = SDL_SensorOpen(index));
+        if(NULL == sensor) {
             PyErr_SetString(pysdl_Error, SDL_GetError());
             return -1;
         }
+        self->sensor = sensor;
     }
     return 0;
 }
 
-static void PySDL_Sensor_Type_dealloc(PySDL_Sensor *self) {
-    if(NULL != self->sensor) {
-        SDL_SensorClose(self->sensor);
-        self->sensor = NULL;
+// Close self's sensor, if open, with the GIL released.
+static void _close(PySDL_Sensor *self) {
+    SDL_Sensor *sensor = self->sensor;
+    self->sensor = NULL;
+    if(NULL != sensor) {
+        UNLOCKED(SDL_SensorClose(sensor));
     }
+}
+
+static void PySDL_Sensor_Type_dealloc(PySDL_Sensor *self) {
+    PySDL_RegistryRemove(&_sensors, (PyObject *)self);
+    _close(self);
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
@@ -102,43 +142,36 @@ static SDL_Sensor * _s(PySDL_Sensor *self) {
 static PyObject * PySDL_Sensor_GetName(PySDL_Sensor *self, PyObject *ign) {
     SDL_Sensor *s = _s(self);
     if(NULL == s) return NULL;
-    const char *name = SDL_SensorGetName(s);
-    return PyUnicode_FromString(name ? name : "");
+    char *name;
+    UNLOCKED(name = _dup(SDL_SensorGetName(s)));
+    return _take_name(name);
 }
 
 static PyObject * PySDL_Sensor_GetType(PySDL_Sensor *self, PyObject *ign) {
     SDL_Sensor *s = _s(self);
-    return s ? PyLong_FromLong(SDL_SensorGetType(s)) : NULL;
+    if(NULL == s) return NULL;
+    SDL_SensorType type;
+    UNLOCKED(type = SDL_SensorGetType(s));
+    return PyLong_FromLong(type);
 }
 
 static PyObject * PySDL_Sensor_GetNonPortableType(PySDL_Sensor *self, PyObject *ign) {
     SDL_Sensor *s = _s(self);
-    return s ? PyLong_FromLong(SDL_SensorGetNonPortableType(s)) : NULL;
+    if(NULL == s) return NULL;
+    int type;
+    UNLOCKED(type = SDL_SensorGetNonPortableType(s));
+    return PyLong_FromLong(type);
 }
 
 static PyObject * PySDL_Sensor_GetInstanceID(PySDL_Sensor *self, PyObject *ign) {
     SDL_Sensor *s = _s(self);
-    return s ? PyLong_FromLong(SDL_SensorGetInstanceID(s)) : NULL;
+    if(NULL == s) return NULL;
+    SDL_SensorID id;
+    UNLOCKED(id = SDL_SensorGetInstanceID(s));
+    return PyLong_FromLong(id);
 }
 
-static PyObject * PySDL_Sensor_GetData(PySDL_Sensor *self, PyObject *args, PyObject *kwds) {
-    int count = 6;
-    SDL_Sensor *s = _s(self);
-    static char *kwlist[] = {"count", NULL};
-    if(NULL == s || !PyArg_ParseTupleAndKeywords(args, kwds, "|i", kwlist, &count)) {
-        return NULL;
-    }
-    if(count < 1 || count > 16) {
-        PyErr_SetString(PyExc_ValueError, "count must be 1..16");
-        return NULL;
-    }
-
-    float values[16];
-    if(0 > SDL_SensorGetData(s, values, count)) {
-        PyErr_SetString(pysdl_Error, SDL_GetError());
-        return NULL;
-    }
-
+static PyObject * _floats_to_tuple(const float *values, int count) {
     PyObject *tuple = PyTuple_New(count);
     if(NULL == tuple) {
         return NULL;
@@ -154,6 +187,30 @@ static PyObject * PySDL_Sensor_GetData(PySDL_Sensor *self, PyObject *args, PyObj
     return tuple;
 }
 
+// SDL copies only the values the sensor has, so the rest of `values` must
+// start at 0.0.
+static PyObject * PySDL_Sensor_GetData(PySDL_Sensor *self, PyObject *args, PyObject *kwds) {
+    int count = 6;
+    SDL_Sensor *s = _s(self);
+    static char *kwlist[] = {"count", NULL};
+    if(NULL == s || !PyArg_ParseTupleAndKeywords(args, kwds, "|i", kwlist, &count)) {
+        return NULL;
+    }
+    if(count < 1 || count > 16) {
+        PyErr_SetString(PyExc_ValueError, "count must be 1..16");
+        return NULL;
+    }
+
+    float values[16] = { 0 };
+    int rc;
+    UNLOCKED(rc = SDL_SensorGetData(s, values, count));
+    if(0 > rc) {
+        PyErr_SetString(pysdl_Error, SDL_GetError());
+        return NULL;
+    }
+    return _floats_to_tuple(values, count);
+}
+
 #if SDL_VERSION_ATLEAST(2,26,0)
 // GetDataWithTimestamp(count=6) -> (timestamp_us, (floats...))
 static PyObject * PySDL_Sensor_GetDataWithTimestamp(PySDL_Sensor *self, PyObject *args, PyObject *kwds) {
@@ -167,33 +224,24 @@ static PyObject * PySDL_Sensor_GetDataWithTimestamp(PySDL_Sensor *self, PyObject
         PyErr_SetString(PyExc_ValueError, "count must be 1..16");
         return NULL;
     }
-    float values[16];
+    float values[16] = { 0 };
     Uint64 timestamp = 0;
-    if(0 > SDL_SensorGetDataWithTimestamp(s, &timestamp, values, count)) {
+    int rc;
+    UNLOCKED(rc = SDL_SensorGetDataWithTimestamp(s, &timestamp, values, count));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
-    PyObject *data = PyTuple_New(count);
+    PyObject *data = _floats_to_tuple(values, count);
     if(NULL == data) {
         return NULL;
-    }
-    for(int idx = 0; idx < count; ++idx) {
-        PyObject *f = PyFloat_FromDouble(values[idx]);
-        if(NULL == f) {
-            Py_DECREF(data);
-            return NULL;
-        }
-        PyTuple_SET_ITEM(data, idx, f);
     }
     return Py_BuildValue("(KN)", (unsigned long long)timestamp, data);
 }
 #endif
 
 static PyObject * PySDL_Sensor_Close(PySDL_Sensor *self, PyObject *ign) {
-    if(NULL != self->sensor) {
-        SDL_SensorClose(self->sensor);
-        self->sensor = NULL;
-    }
+    _close(self);
     Py_RETURN_NONE;
 }
 
@@ -201,73 +249,110 @@ static PyObject * PySDL_Sensor_Close(PySDL_Sensor *self, PyObject *ign) {
 // module functions
 //=========================================================
 
+static int _index_arg(PyObject *arg, int *out) {
+    long value = PyLong_AsLong(arg);
+    if(-1 == value && PyErr_Occurred()) {
+        return 0;
+    }
+    *out = (int)value;
+    return 1;
+}
+
 static PyObject * PySDL_NumSensors(PyObject *self, PyObject *ign) {
-    return PyLong_FromLong(SDL_NumSensors());
+    int count;
+    UNLOCKED(count = SDL_NumSensors());
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_SensorGetDeviceName(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_index_arg(arg, &index)) {
         return NULL;
     }
-    const char *name = SDL_SensorGetDeviceName((int)index);
-    return PyUnicode_FromString(name ? name : "");
+    char *name;
+    UNLOCKED(name = _dup(SDL_SensorGetDeviceName(index)));
+    return _take_name(name);
 }
 
 static PyObject * PySDL_SensorGetDeviceType(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_index_arg(arg, &index)) {
         return NULL;
     }
-    return PyLong_FromLong(SDL_SensorGetDeviceType((int)index));
+    SDL_SensorType type;
+    UNLOCKED(type = SDL_SensorGetDeviceType(index));
+    return PyLong_FromLong(type);
 }
 
 static PyObject * PySDL_SensorGetDeviceInstanceID(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_index_arg(arg, &index)) {
         return NULL;
     }
-    return PyLong_FromLong(SDL_SensorGetDeviceInstanceID((int)index));
+    SDL_SensorID id;
+    UNLOCKED(id = SDL_SensorGetDeviceInstanceID(index));
+    return PyLong_FromLong(id);
 }
 
 static PyObject * PySDL_SensorUpdate(PyObject *self, PyObject *ign) {
-    SDL_SensorUpdate();
+    UNLOCKED(SDL_SensorUpdate());
     Py_RETURN_NONE;
 }
 
 #if SDL_VERSION_ATLEAST(2,0,9)
 static PyObject * PySDL_SensorGetDeviceNonPortableType(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_index_arg(arg, &index)) {
         return NULL;
     }
-    return PyLong_FromLong(SDL_SensorGetDeviceNonPortableType((int)index));
+    int type;
+    UNLOCKED(type = SDL_SensorGetDeviceNonPortableType(index));
+    return PyLong_FromLong(type);
 }
 
 // SensorFromInstanceID(id) -> a new, owned Sensor for an already-open one
 // (re-opening by device index bumps SDL's refcount), or None.
 static PyObject * PySDL_SensorFromInstanceID(PyObject *self, PyObject *arg) {
-    long id = PyLong_AsLong(arg);
-    if(-1 == id && PyErr_Occurred()) {
+    int id;
+    if(!_index_arg(arg, &id)) {
         return NULL;
     }
-    if(NULL == SDL_SensorFromInstanceID((SDL_SensorID)id)) {
-        SDL_ClearError();
-        Py_RETURN_NONE;
+    PySDL_Sensor *wrapper = (PySDL_Sensor *)PySDL_New(&PySDL_Sensor_Type);
+    if(NULL == wrapper) {
+        return NULL;
     }
-    int count = SDL_NumSensors();
-    for(int idx = 0; idx < count; ++idx) {
-        if(SDL_SensorGetDeviceInstanceID(idx) == (SDL_SensorID)id) {
-            return PyObject_CallFunction((PyObject *)&PySDL_Sensor_Type, "i", idx);
+    int index = -1;
+    SDL_Sensor *opened = NULL;
+    UNLOCKED(
+        if(NULL != SDL_SensorFromInstanceID((SDL_SensorID)id)) {
+            int count = SDL_NumSensors();
+            for(int idx = 0; idx < count; ++idx) {
+                if(SDL_SensorGetDeviceInstanceID(idx) == (SDL_SensorID)id) {
+                    index = idx;
+                    break;
+                }
+            }
         }
+        opened = (0 <= index) ? SDL_SensorOpen(index) : NULL);
+    if(NULL == opened) {
+        Py_DECREF(wrapper);
+        if(0 > index) {
+            SDL_ClearError();
+            Py_RETURN_NONE;
+        }
+        PyErr_SetString(pysdl_Error, SDL_GetError());
+        return NULL;
     }
-    Py_RETURN_NONE;
+    wrapper->sensor = opened;
+    return (PyObject *)wrapper;
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,0,14)
+// Wait for the lock with the GIL released: a thread holding it may be pushing
+// a sensor event to an event watcher that needs the GIL.
 static PyObject * PySDL_LockSensors(PyObject *self, PyObject *ign) {
-    SDL_LockSensors();
+    UNLOCKED(SDL_LockSensors());
     Py_RETURN_NONE;
 }
 
@@ -322,7 +407,8 @@ PyMethodDef pysdl_sensor_methods[] = {
       "LockSensors($module, /)\n--\n\n"
       "Lock the sensor subsystem against SDL's other threads.\n"
       "\n"
-      "Pair every call with UnlockSensors().\n"
+      "Pair every call with UnlockSensors(). The GIL is released while\n"
+      "waiting for the lock.\n"
       "\n"
       "Requires SDL >= 2.0.14." },
     { "UnlockSensors",              PySDL_UnlockSensors,              METH_NOARGS,
@@ -333,3 +419,14 @@ PyMethodDef pysdl_sensor_methods[] = {
 #endif
     { NULL }
 };
+
+// SDL_SensorQuit closes and frees every sensor; SDL2 checks a sensor handle
+// only for NULL, so a stale one would be used after free.
+void PySDL_CheckSensorsGone(void) {
+    if(SDL_WasInit(SDL_INIT_SENSOR)) {
+        return;
+    }
+    for(Py_ssize_t idx = 0; idx < _sensors.len; ++idx) {
+        ((PySDL_Sensor *)_sensors.items[idx])->sensor = NULL;
+    }
+}

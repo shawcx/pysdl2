@@ -249,13 +249,60 @@ PyTypeObject PySDL_Joystick_Type = {
                     "\n"
                     "An owned handle: Close() or dropping the object closes it. SDL\n"
                     "counts opens, so several Joystick objects for one device (see\n"
-                    "JoystickFromInstanceID()) are independent. Once closed, methods\n"
-                    "raise SDL2.error, except Attached() and the Has*() queries, which\n"
-                    "return False.",
+                    "JoystickFromInstanceID()) are independent. Stopping the joystick\n"
+                    "subsystem (Quit(), QuitSubSystem()) closes every Joystick. Once\n"
+                    "closed, methods raise SDL2.error, except Attached() and the Has*()\n"
+                    "queries, which return False.",
     .tp_methods   = PySDL_Joystick_methods,
     .tp_init      = (initproc)PySDL_Joystick_Type_init,
     .tp_new       = PyType_GenericNew
 };
+
+//=========================================================
+// GIL rule and wrapper tracking
+//=========================================================
+
+// GIL rule: SDL holds its joystick lock while it calls virtual-joystick
+// callbacks and pushes joystick events (which reach Python event watchers),
+// and both take the GIL; from SDL 2.26 nearly every joystick and
+// game-controller call takes that lock. So every call that can take it runs
+// with the GIL released (UNLOCKED), or a thread updating joysticks deadlocks
+// against us. Nothing inside an UNLOCKED block may touch a Python object, and
+// a string SDL returns is copied (_dup) before the block ends.
+// pysdl_GameController.c and pysdl_Haptic.c follow the same rule.
+#define UNLOCKED(stmt) do { Py_BEGIN_ALLOW_THREADS stmt; Py_END_ALLOW_THREADS } while(0)
+
+// Every live Joystick wrapper. When the joystick subsystem stops, SDL closes
+// and frees every joystick, so PySDL_CheckJoysticksGone() nulls them all.
+static PySDL_Registry _joysticks;
+
+// A copy of a string SDL returned, or NULL.
+static char * _dup(const char *text) {
+    return text ? SDL_strdup(text) : NULL;
+}
+
+// A _dup'd string -> str (and freed); NULL -> `fallback`, or None without one.
+static PyObject * _take_str(char *text, const char *fallback) {
+    if(NULL == text) {
+        if(NULL == fallback) {
+            Py_RETURN_NONE;
+        }
+        return PyUnicode_FromString(fallback);
+    }
+    PyObject *result = PyUnicode_FromString(text);
+    SDL_free(text);
+    return result;
+}
+
+// Close self's joystick, if open. Closing takes the joystick lock and can call
+// a virtual joystick's rumble callback, so the GIL is released.
+static void _close(PySDL_Joystick *self) {
+    SDL_Joystick *js = self->joystick;
+    self->joystick = NULL;
+    if(NULL != js) {
+        UNLOCKED(SDL_JoystickClose(js));
+    }
+}
 
 static int PySDL_Joystick_Type_init(PySDL_Joystick *self, PyObject *args, PyObject *kwds) {
     int index = -1;
@@ -264,22 +311,25 @@ static int PySDL_Joystick_Type_init(PySDL_Joystick *self, PyObject *args, PyObje
     }
 
     self->joystick = NULL;
+    if(0 > PySDL_RegistryAdd(&_joysticks, (PyObject *)self)) {
+        return -1;
+    }
 
     if(index >= 0) {
-        self->joystick = SDL_JoystickOpen(index);
-        if(NULL == self->joystick) {
+        SDL_Joystick *js;
+        UNLOCKED(js = SDL_JoystickOpen(index));
+        if(NULL == js) {
             PyErr_SetString(pysdl_Error, SDL_GetError());
             return -1;
         }
+        self->joystick = js;
     }
     return 0;
 }
 
 static void PySDL_Joystick_Type_dealloc(PySDL_Joystick *self) {
-    if(NULL != self->joystick) {
-        SDL_JoystickClose(self->joystick);
-    }
-    self->joystick = NULL;
+    PySDL_RegistryRemove(&_joysticks, (PyObject *)self);
+    _close(self);
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
@@ -291,84 +341,120 @@ static SDL_Joystick * _js(PySDL_Joystick *self) {
     return self->joystick;
 }
 
+// The open joystick and an int argument; NULL with an exception set if either
+// fails (the argument is not parsed once the guard has failed).
+static SDL_Joystick * _js_int(PySDL_Joystick *self, PyObject *arg, int *out) {
+    SDL_Joystick *js = _js(self);
+    if(NULL == js) {
+        return NULL;
+    }
+    long value = PyLong_AsLong(arg);
+    if(-1 == value && PyErr_Occurred()) {
+        return NULL;
+    }
+    *out = (int)value;
+    return js;
+}
+
 static PyObject * PySDL_Joystick_Name(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
     if(NULL == js) return NULL;
-    const char *name = SDL_JoystickName(js);
-    return PyUnicode_FromString(name ? name : "");
+    char *name;
+    UNLOCKED(name = _dup(SDL_JoystickName(js)));
+    return _take_str(name, "");
 }
 
 static PyObject * PySDL_Joystick_GetGUID(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
     if(NULL == js) return NULL;
-    return GUIDToPy(SDL_JoystickGetGUID(js));
+    SDL_JoystickGUID guid;
+    UNLOCKED(guid = SDL_JoystickGetGUID(js));
+    return GUIDToPy(guid);
 }
 
 static PyObject * PySDL_Joystick_InstanceID(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
     if(NULL == js) return NULL;
-    return PyLong_FromLong(SDL_JoystickInstanceID(js));
+    SDL_JoystickID id;
+    UNLOCKED(id = SDL_JoystickInstanceID(js));
+    return PyLong_FromLong(id);
 }
 
 static PyObject * PySDL_Joystick_Attached(PySDL_Joystick *self, PyObject *ign) {
-    return PyBool_FromLong(self->joystick && SDL_JoystickGetAttached(self->joystick));
+    SDL_Joystick *js = self->joystick;
+    SDL_bool attached = SDL_FALSE;
+    if(NULL != js) {
+        UNLOCKED(attached = SDL_JoystickGetAttached(js));
+    }
+    return PyBool_FromLong(attached);
 }
 
 static PyObject * PySDL_Joystick_NumAxes(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickNumAxes(js)) : NULL;
+    if(NULL == js) return NULL;
+    int count;
+    UNLOCKED(count = SDL_JoystickNumAxes(js));
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_Joystick_NumButtons(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickNumButtons(js)) : NULL;
+    if(NULL == js) return NULL;
+    int count;
+    UNLOCKED(count = SDL_JoystickNumButtons(js));
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_Joystick_NumHats(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickNumHats(js)) : NULL;
+    if(NULL == js) return NULL;
+    int count;
+    UNLOCKED(count = SDL_JoystickNumHats(js));
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_Joystick_NumBalls(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickNumBalls(js)) : NULL;
+    if(NULL == js) return NULL;
+    int count;
+    UNLOCKED(count = SDL_JoystickNumBalls(js));
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_Joystick_GetAxis(PySDL_Joystick *self, PyObject *arg) {
-    SDL_Joystick *js = _js(self);
-    long axis = PyLong_AsLong(arg);
-    if(NULL == js || (-1 == axis && PyErr_Occurred())) {
-        return NULL;
-    }
-    return PyLong_FromLong(SDL_JoystickGetAxis(js, (int)axis));
+    int axis;
+    SDL_Joystick *js = _js_int(self, arg, &axis);
+    if(NULL == js) return NULL;
+    Sint16 value;
+    UNLOCKED(value = SDL_JoystickGetAxis(js, axis));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_Joystick_GetButton(PySDL_Joystick *self, PyObject *arg) {
-    SDL_Joystick *js = _js(self);
-    long button = PyLong_AsLong(arg);
-    if(NULL == js || (-1 == button && PyErr_Occurred())) {
-        return NULL;
-    }
-    return PyBool_FromLong(SDL_JoystickGetButton(js, (int)button));
+    int button;
+    SDL_Joystick *js = _js_int(self, arg, &button);
+    if(NULL == js) return NULL;
+    Uint8 pressed;
+    UNLOCKED(pressed = SDL_JoystickGetButton(js, button));
+    return PyBool_FromLong(pressed);
 }
 
 static PyObject * PySDL_Joystick_GetHat(PySDL_Joystick *self, PyObject *arg) {
-    SDL_Joystick *js = _js(self);
-    long hat = PyLong_AsLong(arg);
-    if(NULL == js || (-1 == hat && PyErr_Occurred())) {
-        return NULL;
-    }
-    return PyLong_FromLong(SDL_JoystickGetHat(js, (int)hat));
+    int hat;
+    SDL_Joystick *js = _js_int(self, arg, &hat);
+    if(NULL == js) return NULL;
+    Uint8 value;
+    UNLOCKED(value = SDL_JoystickGetHat(js, hat));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_Joystick_GetBall(PySDL_Joystick *self, PyObject *arg) {
-    SDL_Joystick *js = _js(self);
-    long ball = PyLong_AsLong(arg);
-    if(NULL == js || (-1 == ball && PyErr_Occurred())) {
-        return NULL;
-    }
-    int dx = 0, dy = 0;
-    if(0 > SDL_JoystickGetBall(js, (int)ball, &dx, &dy)) {
+    int ball;
+    SDL_Joystick *js = _js_int(self, arg, &ball);
+    if(NULL == js) return NULL;
+    int dx = 0, dy = 0, rc;
+    UNLOCKED(rc = SDL_JoystickGetBall(js, ball, &dx, &dy));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -381,7 +467,9 @@ static PyObject * PySDL_Joystick_Rumble(PySDL_Joystick *self, PyObject *args) {
     if(NULL == js || !PyArg_ParseTuple(args, "III", &low, &high, &ms)) {
         return NULL;
     }
-    return PyBool_FromLong(0 == SDL_JoystickRumble(js, (Uint16)low, (Uint16)high, ms));
+    int rc;
+    UNLOCKED(rc = SDL_JoystickRumble(js, (Uint16)low, (Uint16)high, ms));
+    return PyBool_FromLong(0 == rc);
 }
 
 #if SDL_VERSION_ATLEAST(2,0,14)
@@ -391,7 +479,9 @@ static PyObject * PySDL_Joystick_RumbleTriggers(PySDL_Joystick *self, PyObject *
     if(NULL == js || !PyArg_ParseTuple(args, "III", &left, &right, &ms)) {
         return NULL;
     }
-    return PyBool_FromLong(0 == SDL_JoystickRumbleTriggers(js, (Uint16)left, (Uint16)right, ms));
+    int rc;
+    UNLOCKED(rc = SDL_JoystickRumbleTriggers(js, (Uint16)left, (Uint16)right, ms));
+    return PyBool_FromLong(0 == rc);
 }
 
 static PyObject * PySDL_Joystick_SetLED(PySDL_Joystick *self, PyObject *args) {
@@ -400,17 +490,27 @@ static PyObject * PySDL_Joystick_SetLED(PySDL_Joystick *self, PyObject *args) {
     if(NULL == js || !PyArg_ParseTuple(args, "bbb", &r, &g, &b)) {
         return NULL;
     }
-    return PyBool_FromLong(0 == SDL_JoystickSetLED(js, r, g, b));
+    int rc;
+    UNLOCKED(rc = SDL_JoystickSetLED(js, r, g, b));
+    return PyBool_FromLong(0 == rc);
 }
 
 static PyObject * PySDL_Joystick_HasLED(PySDL_Joystick *self, PyObject *ign) {
-    return PyBool_FromLong(self->joystick && SDL_JoystickHasLED(self->joystick));
+    SDL_Joystick *js = self->joystick;
+    SDL_bool has = SDL_FALSE;
+    if(NULL != js) {
+        UNLOCKED(has = SDL_JoystickHasLED(js));
+    }
+    return PyBool_FromLong(has);
 }
 #endif
 
 static PyObject * PySDL_Joystick_CurrentPowerLevel(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickCurrentPowerLevel(js)) : NULL;
+    if(NULL == js) return NULL;
+    SDL_JoystickPowerLevel level;
+    UNLOCKED(level = SDL_JoystickCurrentPowerLevel(js));
+    return PyLong_FromLong(level);
 }
 
 #if SDL_VERSION_ATLEAST(2,0,14)
@@ -420,7 +520,9 @@ static PyObject * PySDL_Joystick_SetVirtualAxis(PySDL_Joystick *self, PyObject *
     if(NULL == js || !PyArg_ParseTuple(args, "ii", &axis, &value)) {
         return NULL;
     }
-    if(0 > SDL_JoystickSetVirtualAxis(js, axis, (Sint16)value)) {
+    int rc;
+    UNLOCKED(rc = SDL_JoystickSetVirtualAxis(js, axis, (Sint16)value));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -433,7 +535,9 @@ static PyObject * PySDL_Joystick_SetVirtualButton(PySDL_Joystick *self, PyObject
     if(NULL == js || !PyArg_ParseTuple(args, "ii", &button, &value)) {
         return NULL;
     }
-    if(0 > SDL_JoystickSetVirtualButton(js, button, (Uint8)value)) {
+    int rc;
+    UNLOCKED(rc = SDL_JoystickSetVirtualButton(js, button, (Uint8)value));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -446,7 +550,9 @@ static PyObject * PySDL_Joystick_SetVirtualHat(PySDL_Joystick *self, PyObject *a
     if(NULL == js || !PyArg_ParseTuple(args, "ii", &hat, &value)) {
         return NULL;
     }
-    if(0 > SDL_JoystickSetVirtualHat(js, hat, (Uint8)value)) {
+    int rc;
+    UNLOCKED(rc = SDL_JoystickSetVirtualHat(js, hat, (Uint8)value));
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -456,33 +562,45 @@ static PyObject * PySDL_Joystick_SetVirtualHat(PySDL_Joystick *self, PyObject *a
 
 static PyObject * PySDL_Joystick_GetVendor(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickGetVendor(js)) : NULL;
+    if(NULL == js) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetVendor(js));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_Joystick_GetProduct(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickGetProduct(js)) : NULL;
+    if(NULL == js) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetProduct(js));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_Joystick_GetProductVersion(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickGetProductVersion(js)) : NULL;
+    if(NULL == js) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetProductVersion(js));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_Joystick_GetType(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickGetType(js)) : NULL;
+    if(NULL == js) return NULL;
+    SDL_JoystickType type;
+    UNLOCKED(type = SDL_JoystickGetType(js));
+    return PyLong_FromLong(type);
 }
 
 // -> the axis's initial value, or None if SDL has no initial state for it.
 static PyObject * PySDL_Joystick_GetAxisInitialState(PySDL_Joystick *self, PyObject *arg) {
-    SDL_Joystick *js = _js(self);
-    long axis = PyLong_AsLong(arg);
-    if(NULL == js || (-1 == axis && PyErr_Occurred())) {
-        return NULL;
-    }
+    int axis;
+    SDL_Joystick *js = _js_int(self, arg, &axis);
+    if(NULL == js) return NULL;
     Sint16 state = 0;
-    if(!SDL_JoystickGetAxisInitialState(js, (int)axis, &state)) {
+    SDL_bool known;
+    UNLOCKED(known = SDL_JoystickGetAxisInitialState(js, axis, &state));
+    if(!known) {
         Py_RETURN_NONE;
     }
     return PyLong_FromLong(state);
@@ -491,18 +609,19 @@ static PyObject * PySDL_Joystick_GetAxisInitialState(PySDL_Joystick *self, PyObj
 #if SDL_VERSION_ATLEAST(2,0,9)
 static PyObject * PySDL_Joystick_GetPlayerIndex(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickGetPlayerIndex(js)) : NULL;
+    if(NULL == js) return NULL;
+    int player;
+    UNLOCKED(player = SDL_JoystickGetPlayerIndex(js));
+    return PyLong_FromLong(player);
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,0,12)
 static PyObject * PySDL_Joystick_SetPlayerIndex(PySDL_Joystick *self, PyObject *arg) {
-    SDL_Joystick *js = _js(self);
-    long index = PyLong_AsLong(arg);
-    if(NULL == js || (-1 == index && PyErr_Occurred())) {
-        return NULL;
-    }
-    SDL_JoystickSetPlayerIndex(js, (int)index);
+    int index;
+    SDL_Joystick *js = _js_int(self, arg, &index);
+    if(NULL == js) return NULL;
+    UNLOCKED(SDL_JoystickSetPlayerIndex(js, index));
     Py_RETURN_NONE;
 }
 #endif
@@ -511,11 +630,9 @@ static PyObject * PySDL_Joystick_SetPlayerIndex(PySDL_Joystick *self, PyObject *
 static PyObject * PySDL_Joystick_GetSerial(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
     if(NULL == js) return NULL;
-    const char *serial = SDL_JoystickGetSerial(js);
-    if(NULL == serial) {
-        Py_RETURN_NONE;
-    }
-    return PyUnicode_FromString(serial);
+    char *serial;
+    UNLOCKED(serial = _dup(SDL_JoystickGetSerial(js)));
+    return _take_str(serial, NULL);
 }
 #endif
 
@@ -527,7 +644,8 @@ static PyObject * PySDL_Joystick_SendEffect(PySDL_Joystick *self, PyObject *arg)
     if(0 > PyObject_GetBuffer(arg, &data, PyBUF_SIMPLE)) {
         return NULL;
     }
-    int rc = SDL_JoystickSendEffect(js, data.buf, (int)data.len);
+    int rc;
+    UNLOCKED(rc = SDL_JoystickSendEffect(js, data.buf, (int)data.len));
     PyBuffer_Release(&data);
     return PyBool_FromLong(0 == rc);
 }
@@ -535,36 +653,44 @@ static PyObject * PySDL_Joystick_SendEffect(PySDL_Joystick *self, PyObject *arg)
 
 #if SDL_VERSION_ATLEAST(2,0,18)
 static PyObject * PySDL_Joystick_HasRumble(PySDL_Joystick *self, PyObject *ign) {
-    return PyBool_FromLong(self->joystick && SDL_JoystickHasRumble(self->joystick));
+    SDL_Joystick *js = self->joystick;
+    SDL_bool has = SDL_FALSE;
+    if(NULL != js) {
+        UNLOCKED(has = SDL_JoystickHasRumble(js));
+    }
+    return PyBool_FromLong(has);
 }
 
 static PyObject * PySDL_Joystick_HasRumbleTriggers(PySDL_Joystick *self, PyObject *ign) {
-    return PyBool_FromLong(self->joystick && SDL_JoystickHasRumbleTriggers(self->joystick));
+    SDL_Joystick *js = self->joystick;
+    SDL_bool has = SDL_FALSE;
+    if(NULL != js) {
+        UNLOCKED(has = SDL_JoystickHasRumbleTriggers(js));
+    }
+    return PyBool_FromLong(has);
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,24,0)
 static PyObject * PySDL_Joystick_GetFirmwareVersion(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
-    return js ? PyLong_FromLong(SDL_JoystickGetFirmwareVersion(js)) : NULL;
+    if(NULL == js) return NULL;
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetFirmwareVersion(js));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_Joystick_Path(PySDL_Joystick *self, PyObject *ign) {
     SDL_Joystick *js = _js(self);
     if(NULL == js) return NULL;
-    const char *path = SDL_JoystickPath(js);
-    if(NULL == path) {
-        Py_RETURN_NONE;
-    }
-    return PyUnicode_FromString(path);
+    char *path;
+    UNLOCKED(path = _dup(SDL_JoystickPath(js)));
+    return _take_str(path, NULL);
 }
 #endif
 
 static PyObject * PySDL_Joystick_Close(PySDL_Joystick *self, PyObject *ign) {
-    if(NULL != self->joystick) {
-        SDL_JoystickClose(self->joystick);
-    }
-    self->joystick = NULL;
+    _close(self);
     Py_RETURN_NONE;
 }
 
@@ -608,6 +734,7 @@ int PyToGUID(PyObject *obj, SDL_JoystickGUID *guid) {
     return 1;
 }
 
+// Takes the joystick lock: call it with the GIL released.
 int PySDL_JoystickIndexForInstance(SDL_JoystickID id) {
     int found = -1;
 #if SDL_VERSION_ATLEAST(2,0,7)
@@ -626,18 +753,45 @@ int PySDL_JoystickIndexForInstance(SDL_JoystickID id) {
     return found;
 }
 
-// A new, owned wrapper for an already-open joystick. Re-opening by device index
-// bumps SDL's refcount, so the wrapper stays valid even if the original owner
-// closes. None when nothing with that instance id is open.
-static PyObject * _wrap_open_joystick(SDL_Joystick *js) {
-    if(NULL == js) {
-        Py_RETURN_NONE;
+// SDL's lookups of an open joystick, called under the joystick lock.
+static SDL_Joystick * _by_instance(int id) {
+    return SDL_JoystickFromInstanceID(id);
+}
+
+#if SDL_VERSION_ATLEAST(2,0,12)
+static SDL_Joystick * _by_player(int player) {
+    return SDL_JoystickFromPlayerIndex(player);
+}
+#endif
+
+// A new, owned wrapper for the open joystick `lookup(key)` finds. Re-opening
+// by device index bumps SDL's refcount, so the wrapper stays valid even if the
+// original owner closes. None when nothing is found. The lookup, the index
+// search and the open share one hold of the joystick lock, so the joystick
+// found can't be closed, or the index shift, in between.
+static PyObject * _reopen_joystick(SDL_Joystick * (*lookup)(int), int key) {
+    PySDL_Joystick *wrapper = (PySDL_Joystick *)PySDL_New(&PySDL_Joystick_Type);
+    if(NULL == wrapper) {
+        return NULL;
     }
-    int index = PySDL_JoystickIndexForInstance(SDL_JoystickInstanceID(js));
-    if(0 > index) {
-        Py_RETURN_NONE;
+    int index = -1;
+    SDL_Joystick *opened = NULL;
+    UNLOCKED(
+        SDL_LockJoysticks();
+        SDL_Joystick *found = lookup(key);
+        index = found ? PySDL_JoystickIndexForInstance(SDL_JoystickInstanceID(found)) : -1;
+        opened = (0 <= index) ? SDL_JoystickOpen(index) : NULL;
+        SDL_UnlockJoysticks());
+    if(NULL == opened) {
+        Py_DECREF(wrapper);
+        if(0 > index) {
+            Py_RETURN_NONE;
+        }
+        PyErr_SetString(pysdl_Error, SDL_GetError());
+        return NULL;
     }
-    return PyObject_CallFunction((PyObject *)&PySDL_Joystick_Type, "i", index);
+    wrapper->joystick = opened;
+    return (PyObject *)wrapper;
 }
 
 static int _index_arg(PyObject *arg, int *out) {
@@ -654,20 +808,23 @@ static int _index_arg(PyObject *arg, int *out) {
 //=========================================================
 
 static PyObject * PySDL_NumJoysticks(PyObject *self, PyObject *ign) {
-    return PyLong_FromLong(SDL_NumJoysticks());
+    int count;
+    UNLOCKED(count = SDL_NumJoysticks());
+    return PyLong_FromLong(count);
 }
 
 static PyObject * PySDL_JoystickNameForIndex(PyObject *self, PyObject *arg) {
-    long index = PyLong_AsLong(arg);
-    if(-1 == index && PyErr_Occurred()) {
+    int index;
+    if(!_index_arg(arg, &index)) {
         return NULL;
     }
-    const char *name = SDL_JoystickNameForIndex((int)index);
-    return PyUnicode_FromString(name ? name : "");
+    char *name;
+    UNLOCKED(name = _dup(SDL_JoystickNameForIndex(index)));
+    return _take_str(name, "");
 }
 
 static PyObject * PySDL_JoystickUpdate(PyObject *self, PyObject *ign) {
-    SDL_JoystickUpdate();
+    UNLOCKED(SDL_JoystickUpdate());
     Py_RETURN_NONE;
 }
 
@@ -676,43 +833,79 @@ static PyObject * PySDL_JoystickEventState(PyObject *self, PyObject *args) {
     if(!PyArg_ParseTuple(args, "|i", &state)) {
         return NULL;
     }
-    return PyLong_FromLong(SDL_JoystickEventState(state));
+    UNLOCKED(state = SDL_JoystickEventState(state));  // can flush the event queue
+    return PyLong_FromLong(state);
 }
 
 static PyObject * PySDL_JoystickGetDeviceGUID(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? GUIDToPy(SDL_JoystickGetDeviceGUID(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    SDL_JoystickGUID guid;
+    UNLOCKED(guid = SDL_JoystickGetDeviceGUID(index));
+    return GUIDToPy(guid);
 }
 
 static PyObject * PySDL_JoystickGetDeviceInstanceID(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? PyLong_FromLong(SDL_JoystickGetDeviceInstanceID(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    SDL_JoystickID id;
+    UNLOCKED(id = SDL_JoystickGetDeviceInstanceID(index));
+    return PyLong_FromLong(id);
 }
 
 static PyObject * PySDL_JoystickGetDeviceVendor(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? PyLong_FromLong(SDL_JoystickGetDeviceVendor(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetDeviceVendor(index));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_JoystickGetDeviceProduct(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? PyLong_FromLong(SDL_JoystickGetDeviceProduct(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetDeviceProduct(index));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_JoystickGetDeviceProductVersion(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? PyLong_FromLong(SDL_JoystickGetDeviceProductVersion(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    Uint16 value;
+    UNLOCKED(value = SDL_JoystickGetDeviceProductVersion(index));
+    return PyLong_FromLong(value);
 }
 
 static PyObject * PySDL_JoystickGetDeviceType(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? PyLong_FromLong(SDL_JoystickGetDeviceType(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    SDL_JoystickType type;
+    UNLOCKED(type = SDL_JoystickGetDeviceType(index));
+    return PyLong_FromLong(type);
 }
 
 #if SDL_VERSION_ATLEAST(2,0,9)
 static PyObject * PySDL_JoystickGetDevicePlayerIndex(PyObject *self, PyObject *arg) {
     int index;
-    return _index_arg(arg, &index) ? PyLong_FromLong(SDL_JoystickGetDevicePlayerIndex(index)) : NULL;
+    if(!_index_arg(arg, &index)) {
+        return NULL;
+    }
+    int player;
+    UNLOCKED(player = SDL_JoystickGetDevicePlayerIndex(index));
+    return PyLong_FromLong(player);
 }
 #endif
 
@@ -722,31 +915,29 @@ static PyObject * PySDL_JoystickPathForIndex(PyObject *self, PyObject *arg) {
     if(!_index_arg(arg, &index)) {
         return NULL;
     }
-    const char *path = SDL_JoystickPathForIndex(index);
-    if(NULL == path) {
-        Py_RETURN_NONE;
-    }
-    return PyUnicode_FromString(path);
+    char *path;
+    UNLOCKED(path = _dup(SDL_JoystickPathForIndex(index)));
+    return _take_str(path, NULL);
 }
 #endif
 
 static PyObject * PySDL_JoystickFromInstanceID(PyObject *self, PyObject *arg) {
     int id;
-    return _index_arg(arg, &id) ? _wrap_open_joystick(SDL_JoystickFromInstanceID(id)) : NULL;
+    return _index_arg(arg, &id) ? _reopen_joystick(_by_instance, id) : NULL;
 }
 
 #if SDL_VERSION_ATLEAST(2,0,12)
 static PyObject * PySDL_JoystickFromPlayerIndex(PyObject *self, PyObject *arg) {
     int player;
-    return _index_arg(arg, &player) ? _wrap_open_joystick(SDL_JoystickFromPlayerIndex(player)) : NULL;
+    return _index_arg(arg, &player) ? _reopen_joystick(_by_player, player) : NULL;
 }
 #endif
 
 #if SDL_VERSION_ATLEAST(2,0,7)
-// Don't hold this across a call that can run a virtual-joystick callback on
-// another thread: that callback needs the GIL.
+// Wait for the lock with the GIL released: a thread holding it may be in a
+// virtual-joystick callback or event watcher that needs the GIL.
 static PyObject * PySDL_LockJoysticks(PyObject *self, PyObject *ign) {
-    SDL_LockJoysticks();
+    UNLOCKED(SDL_LockJoysticks());
     Py_RETURN_NONE;
 }
 
@@ -811,7 +1002,8 @@ static PyObject * PySDL_JoystickAttachVirtual(PyObject *self, PyObject *args) {
     if(!PyArg_ParseTuple(args, "iiii", &type, &naxes, &nbuttons, &nhats)) {
         return NULL;
     }
-    int index = SDL_JoystickAttachVirtual((SDL_JoystickType)type, naxes, nbuttons, nhats);
+    int index;
+    UNLOCKED(index = SDL_JoystickAttachVirtual((SDL_JoystickType)type, naxes, nbuttons, nhats));
     if(0 > index) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
@@ -848,8 +1040,10 @@ static int _vj_invoke(void *userdata, int slot, const char *fmt, ...) {
     va_end(va);
 
     if(NULL != args) {
-        PyObject *fn = PyTuple_GET_ITEM((PyObject *)userdata, slot);
+        // Our own reference: a callback that detaches its device frees the tuple.
+        PyObject *fn = Py_NewRef(PyTuple_GET_ITEM((PyObject *)userdata, slot));
         PyObject *result = PyObject_CallObject(fn, args);
+        Py_DECREF(fn);
         Py_DECREF(args);
         if(NULL != result) {
             if(result == Py_None) {
@@ -891,6 +1085,50 @@ static int SDLCALL _vj_led(void *ud, Uint8 r, Uint8 g, Uint8 b) {
 
 static int SDLCALL _vj_effect(void *ud, const void *data, int size) {
     return _vj_invoke(ud, VJ_EFFECT, "(y#)", (const char *)data, (Py_ssize_t)size);
+}
+
+// Detach the virtual joystick with this instance id. Call with the GIL released.
+static void _detach_instance(SDL_JoystickID id) {
+    SDL_LockJoysticks();
+    int index = PySDL_JoystickIndexForInstance(id);
+    if(0 <= index) {
+        SDL_JoystickDetachVirtual(index);
+    }
+    SDL_UnlockJoysticks();
+}
+
+// Drop the callbacks of virtual joysticks SDL no longer has: it detaches them
+// all when the joystick subsystem stops. One attached while the subsystem was
+// not running (SDL allows that) survives it and keeps its callbacks. SDL never
+// reuses an instance id, so a key that is still found is the same device.
+static void _prune_virtual_callbacks(void) {
+    if(NULL == _virtual_callbacks || 0 == PyDict_GET_SIZE(_virtual_callbacks)) {
+        return;
+    }
+    int count;
+    UNLOCKED(count = SDL_NumJoysticks());
+    if(0 > count) {
+        return;  // SDL can't list its devices now: keep everything
+    }
+    PyObject *keys = PyDict_Keys(_virtual_callbacks);
+    if(NULL == keys) {
+        PyErr_Clear();
+        return;
+    }
+    for(Py_ssize_t idx = 0; idx < PyList_GET_SIZE(keys); ++idx) {
+        PyObject *key = PyList_GET_ITEM(keys, idx);
+        long id = PyLong_AsLong(key);
+        if(-1 == id && PyErr_Occurred()) {
+            PyErr_Clear();
+            continue;
+        }
+        int index;
+        UNLOCKED(index = PySDL_JoystickIndexForInstance((SDL_JoystickID)id));
+        if(0 > index && 0 > PyDict_DelItem(_virtual_callbacks, key)) {
+            PyErr_Clear();  // already gone (a finaliser detached it)
+        }
+    }
+    Py_DECREF(keys);
 }
 
 static PyObject * PySDL_JoystickAttachVirtualEx(PyObject *self, PyObject *args, PyObject *kwds) {
@@ -958,7 +1196,15 @@ static PyObject * PySDL_JoystickAttachVirtualEx(PyObject *self, PyObject *args, 
         if(fns[VJ_EFFECT]   != Py_None) desc.SendEffect     = _vj_effect;
     }
 
-    int index = SDL_JoystickAttachVirtualEx(&desc);
+    // The instance id is read under the same hold of the joystick lock, before
+    // another device can shift the index.
+    int index;
+    SDL_JoystickID id = -1;
+    UNLOCKED(
+        SDL_LockJoysticks();
+        index = SDL_JoystickAttachVirtualEx(&desc);
+        if(0 <= index) id = SDL_JoystickGetDeviceInstanceID(index);
+        SDL_UnlockJoysticks());
     if(0 > index) {
         Py_XDECREF(userdata);
         PyErr_SetString(pysdl_Error, SDL_GetError());
@@ -966,14 +1212,15 @@ static PyObject * PySDL_JoystickAttachVirtualEx(PyObject *self, PyObject *args, 
     }
 
     if(NULL != userdata) {
-        PyObject *key = PyLong_FromLong(SDL_JoystickGetDeviceInstanceID(index));
+        PyObject *key = PyLong_FromLong(id);
         int rc = key ? PyDict_SetItem(_virtual_callbacks, key, userdata) : -1;
         Py_XDECREF(key);
-        Py_DECREF(userdata);  // the dict holds it now
         if(0 > rc) {
-            SDL_JoystickDetachVirtual(index);
+            UNLOCKED(_detach_instance(id));  // SDL may call userdata until then
+            Py_DECREF(userdata);
             return NULL;
         }
+        Py_DECREF(userdata);  // the dict holds it now
     }
     return PyLong_FromLong(index);
 }
@@ -985,8 +1232,16 @@ static PyObject * PySDL_JoystickDetachVirtual(PyObject *self, PyObject *arg) {
     if(-1 == index && PyErr_Occurred()) {
         return NULL;
     }
-    SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID((int)index);
-    if(0 > SDL_JoystickDetachVirtual((int)index)) {
+    // The instance id is read under the same hold of the joystick lock as the
+    // detach, so the index can't shift in between.
+    SDL_JoystickID id;
+    int rc;
+    UNLOCKED(
+        SDL_LockJoysticks();
+        id = SDL_JoystickGetDeviceInstanceID((int)index);
+        rc = SDL_JoystickDetachVirtual((int)index);
+        SDL_UnlockJoysticks());
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1017,7 +1272,9 @@ static PyObject * PySDL_JoystickIsVirtual(PyObject *self, PyObject *arg) {
     if(-1 == index && PyErr_Occurred()) {
         return NULL;
     }
-    return PyBool_FromLong(SDL_JoystickIsVirtual((int)index));
+    SDL_bool is_virtual;
+    UNLOCKED(is_virtual = SDL_JoystickIsVirtual((int)index));
+    return PyBool_FromLong(is_virtual);
 }
 #endif
 
@@ -1091,9 +1348,9 @@ PyMethodDef pysdl_joystick_methods[] = {
       "LockJoysticks($module, /)\n--\n\n"
       "Take SDL's joystick lock; release it with UnlockJoysticks().\n"
       "\n"
-      "The GIL stays held. Don't hold the lock across a call that can run a\n"
-      "virtual-joystick callback on another thread: that callback needs the\n"
-      "GIL.\n"
+      "The GIL is released while waiting for the lock, which another thread\n"
+      "may hold while SDL runs a virtual-joystick callback or event watcher\n"
+      "there.\n"
       "\n"
       "Requires SDL >= 2.0.7." },
     { "UnlockJoysticks",        PySDL_UnlockJoysticks,        METH_NOARGS,
@@ -1164,7 +1421,8 @@ PyMethodDef pysdl_joystick_methods[] = {
       "with data as bytes, on whichever thread SDL calls them from (with the\n"
       "GIL taken). Returning None or a true value reports success; a false\n"
       "value or an exception (printed) reports failure. They are kept alive\n"
-      "until JoystickDetachVirtual().\n"
+      "until JoystickDetachVirtual(), or until the joystick subsystem stops,\n"
+      "which detaches every virtual joystick.\n"
       "\n"
       "Requires SDL >= 2.24.0." },
     { "JoystickPathForIndex",   PySDL_JoystickPathForIndex,   METH_O,
@@ -1197,3 +1455,19 @@ PyMethodDef pysdl_joystick_methods[] = {
 #endif
     { NULL }
 };
+
+// SDL_JoystickQuit closes and frees every joystick (game controllers are
+// handled first, in pysdl_GameController.c) and detaches every virtual one.
+// A Joystick opened while the subsystem wasn't running (possible for a virtual
+// joystick) is nulled too: SDL keeps it open, so that one reference leaks.
+void PySDL_CheckJoysticksGone(void) {
+    if(SDL_WasInit(SDL_INIT_JOYSTICK)) {
+        return;
+    }
+    for(Py_ssize_t idx = 0; idx < _joysticks.len; ++idx) {
+        ((PySDL_Joystick *)_joysticks.items[idx])->joystick = NULL;
+    }
+#if SDL_VERSION_ATLEAST(2,24,0)
+    _prune_virtual_callbacks();
+#endif
+}

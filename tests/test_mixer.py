@@ -370,3 +370,128 @@ SDL2.Mix_CloseAudio()
 SDL2.Quit()
 print("ok")
 ''', timeout=60)
+
+
+# --- channel numbers SDL_mixer does not check --------------------------------
+
+def test_out_of_range_channels_are_ignored(mixer):
+    # SDL_mixer checks most channels only against the count, so -5 used to
+    # index before its channel array. A channel that doesn't exist (negative
+    # or past the count) is now ignored, as SDL_mixer ignores one past the end.
+    assert mixer.Mix_AllocateChannels() == 8
+    for bad in (-5, -2**31, 8, 2**31 - 1):
+        assert mixer.Mix_Volume(bad, 10) == 0
+        assert mixer.Mix_Playing(bad) == 0
+        assert mixer.Mix_FadingChannel(bad) == mixer.MIX_NO_FADING
+        assert mixer.Mix_ExpireChannel(bad, 10) == 0
+        assert mixer.Mix_FadeOutChannel(bad, 10) == 0
+        assert mixer.Mix_HaltChannel(bad) is None
+        assert mixer.Mix_Pause(bad) is None
+        assert mixer.Mix_Resume(bad) is None
+        assert mixer.Mix_GetChunk(bad) is None
+        assert mixer.Mix_GroupChannel(bad, 3) is False
+    assert mixer.Mix_Paused(-5) == 0  # any negative channel means "all", as in SDL_mixer
+    assert [mixer.Mix_Volume(i) for i in range(8)] == [mixer.MIX_MAX_VOLUME] * 8
+    assert mixer.Mix_GroupCount(3) == 0  # Mix_GroupChannel(8, ...) used to write past the array
+
+
+def test_group_channels_range_is_clipped(mixer):
+    assert mixer.Mix_GroupChannels(-10, 100, 4) == 8
+    assert mixer.Mix_GroupCount(4) == 8
+    assert mixer.Mix_GroupChannels(6, 2**31 - 1, 5) == 2  # no 2**31-step loop either
+    assert mixer.Mix_GroupChannels(-10, -2, 5) == 0
+    assert mixer.Mix_GroupChannels(5, 2, 5) == 0
+
+
+def test_play_on_missing_channel_raises(mixer):
+    chunk = mixer.Mix_QuickLoad_RAW(bytes(4096))
+    for bad in (-5, 8, 2**31 - 1):
+        with pytest.raises(mixer.error, match='channel'):
+            mixer.Mix_PlayChannel(bad, chunk)
+        with pytest.raises(mixer.error, match='channel'):
+            mixer.Mix_FadeInChannel(bad, chunk, 0, 10)
+    assert mixer.Mix_GetChunk(7) is None
+
+
+def test_reserved_channels(mixer):
+    chunk = mixer.Mix_QuickLoad_RAW(bytes(4096))
+    try:
+        assert mixer.Mix_ReserveChannels(-3) == 0  # SDL_mixer < 2.6 stored the negative count
+        assert mixer.Mix_PlayChannel(-1, chunk) == 0
+        mixer.Mix_HaltChannel(-1)
+        # Shrinking below the reserved count used to make channel -1 "play" on
+        # a channel that doesn't exist.
+        assert mixer.Mix_ReserveChannels(6) == 6
+        mixer.Mix_AllocateChannels(4)
+        with pytest.raises(mixer.error, match='No free channels'):
+            mixer.Mix_PlayChannel(-1, chunk)
+        with pytest.raises(mixer.error, match='No free channels'):
+            mixer.Mix_FadeInChannel(-1, chunk, 0, 10)
+    finally:
+        mixer.Mix_ReserveChannels(0)  # SDL_mixer keeps this across Mix_CloseAudio
+
+
+def test_positional_effects_check_channel_first(mixer):
+    # SDL_mixer sized a table by the channel number (and treated any negative
+    # one as MIX_CHANNEL_POST) before checking it.
+    for bad in (-1, -5, 8, 10**8):
+        for call, args in ((mixer.Mix_SetPanning, (1, 2)), (mixer.Mix_SetPosition, (90, 10)),
+                           (mixer.Mix_SetDistance, (10,)), (mixer.Mix_SetReverseStereo, (True,))):
+            with pytest.raises(mixer.error, match='Invalid channel'):
+                call(bad, *args)
+        with pytest.raises(mixer.error, match='Invalid channel'):
+            mixer.Mix_RegisterEffect(bad, lambda channel, data: None)
+        with pytest.raises(mixer.error, match='Invalid channel'):
+            mixer.Mix_UnregisterAllEffects(bad)
+    mixer.Mix_SetPanning(mixer.MIX_CHANNEL_POST, 255, 64)
+    mixer.Mix_UnregisterAllEffects(mixer.MIX_CHANNEL_POST)
+
+
+def test_channel_calls_with_audio_closed(sdl):
+    # Mix_CloseAudio frees SDL_mixer's channel array but keeps its channel
+    # count, so channel calls after it used to read freed memory. With audio
+    # closed there are no channels.
+    if not hasattr(sdl, 'Chunk'):
+        pytest.skip('built without SDL2_mixer')
+    sdl.Mix_OpenAudio(RATE, sdl.AUDIO_S16SYS, 2, 512)
+    chunk = sdl.Mix_QuickLoad_RAW(bytes(4096))
+    sdl.Mix_CloseAudio()
+    assert sdl.Mix_AllocateChannels() == 0
+    with pytest.raises(sdl.error, match='not open'):
+        sdl.Mix_AllocateChannels(4)
+    for channel in (-1, 0):
+        assert sdl.Mix_Volume(channel, 10) == 0  # -1 used to divide by 0 channels too
+        assert sdl.Mix_Playing(channel) == 0
+        assert sdl.Mix_Paused(channel) == 0
+        assert sdl.Mix_FadingChannel(channel) == sdl.MIX_NO_FADING
+        assert sdl.Mix_ExpireChannel(channel, 10) == 0
+        assert sdl.Mix_FadeOutChannel(channel, 10) == 0
+        assert sdl.Mix_HaltChannel(channel) is None
+        assert sdl.Mix_Pause(channel) is None
+        assert sdl.Mix_Resume(channel) is None
+        assert sdl.Mix_GetChunk(channel) is None
+        with pytest.raises(sdl.error):
+            sdl.Mix_PlayChannel(channel, chunk)
+        with pytest.raises(sdl.error):
+            sdl.Mix_FadeInChannel(channel, chunk, 0, 10)
+    assert sdl.Mix_GroupChannel(0, 1) is False
+    assert sdl.Mix_GroupChannels(0, 7, 1) == 0
+    assert sdl.Mix_GroupAvailable(-1) == -1
+    assert sdl.Mix_GroupCount(-1) == 0
+    assert sdl.Mix_GroupOldest(-1) == -1
+    assert sdl.Mix_GroupNewer(-1) == -1
+    assert sdl.Mix_HaltGroup(-1) == 0
+    assert sdl.Mix_FadeOutGroup(-1, 10) == 0
+    with pytest.raises(sdl.error, match='Invalid channel'):
+        sdl.Mix_RegisterEffect(0, lambda channel, data: None)
+    with pytest.raises(sdl.error, match='Invalid channel'):
+        sdl.Mix_UnregisterAllEffects(0)
+    with pytest.raises(sdl.error, match='not open'):
+        sdl.Mix_SetPanning(sdl.MIX_CHANNEL_POST, 1, 2)
+    sdl.Mix_OpenAudio(RATE, sdl.AUDIO_S16SYS, 2, 512)
+    try:
+        assert sdl.Mix_AllocateChannels() == 8
+        assert sdl.Mix_PlayChannel(-1, chunk) == 0
+    finally:
+        sdl.Mix_HaltChannel(-1)
+        sdl.Mix_CloseAudio()

@@ -155,9 +155,8 @@ static PyMethodDef pysdl_PyMethodDefs[] = {
       "Return the platform name, e.g. \"Linux\", \"Mac OS X\" or \"Windows\"." },
     { "GetCurrentVideoDriver", PySDL_GetCurrentVideoDriver, METH_NOARGS,
       "GetCurrentVideoDriver($module, /)\n--\n\n"
-      "Return the name of the video driver in use, e.g. \"x11\".\n"
-      "\n"
-      "Video must be initialised." },
+      "Return the name of the video driver in use, e.g. \"x11\", or None\n"
+      "if video is not initialised." },
     { "GetVideoDrivers",       PySDL_GetVideoDrivers,       METH_NOARGS,
       "GetVideoDrivers($module, /)\n--\n\n"
       "Return a list of the video driver names compiled into SDL." },
@@ -186,13 +185,16 @@ static PyMethodDef pysdl_PyMethodDefs[] = {
       "surface is paletted." },
     { "CreateRGBSurfaceFrom", (PyCFunction)PySDL_CreateRGBSurfaceFrom, METH_VARARGS | METH_KEYWORDS,
       "CreateRGBSurfaceFrom($module, pixels, size, depth=32, rmask=0xff000000, gmask=0x00ff0000, bmask=0x0000ff00, amask=0x000000ff, pitch=0)\n--\n\n"
-      "Return a new Surface that uses the bytes-like pixels as its memory.\n"
+      "Return a new Surface that uses pixels, a writable bytes-like object\n"
+      "(bytearray, array, numpy array, ...), as its memory.\n"
       "\n"
       "SDL does not copy pixels: the Surface keeps the buffer alive and\n"
-      "drawing on the Surface writes into it (pass a bytearray for that).\n"
-      "pixels must hold at least pitch * h bytes; the size is not checked.\n"
-      "size is (w, h); a pitch of 0 or less means w * depth // 8. Depth\n"
-      "and masks are as for CreateRGBSurface()." },
+      "drawing on the Surface writes into it. size is (w, h); a pitch of 0\n"
+      "or less means packed rows: w times the bytes per pixel (w * depth / 8\n"
+      "rounded up, under 8 bits). Depth and masks are as for\n"
+      "CreateRGBSurface(). Raises TypeError for a read-only buffer such as\n"
+      "bytes, and ValueError for a negative size, a pitch shorter than a\n"
+      "row, or pixels shorter than pitch * h bytes." },
     { "CreateRGBSurfaceWithFormat",     (PyCFunction)PySDL_CreateRGBSurfaceWithFormat,     METH_VARARGS | METH_KEYWORDS,
       "CreateRGBSurfaceWithFormat($module, size, format, depth=0)\n--\n\n"
       "Return a new Surface of size (w, h) in an SDL2.PIXELFORMAT_* format.\n"
@@ -200,14 +202,17 @@ static PyMethodDef pysdl_PyMethodDefs[] = {
       "A depth of 0 or less takes the depth from format." },
     { "CreateRGBSurfaceWithFormatFrom", (PyCFunction)PySDL_CreateRGBSurfaceWithFormatFrom, METH_VARARGS | METH_KEYWORDS,
       "CreateRGBSurfaceWithFormatFrom($module, pixels, size, format, depth=0, pitch=0)\n--\n\n"
-      "Return a new Surface that uses the bytes-like pixels as its memory.\n"
+      "Return a new Surface that uses pixels, a writable bytes-like object\n"
+      "(bytearray, array, numpy array, ...), as its memory.\n"
       "\n"
       "SDL does not copy pixels: the Surface keeps the buffer alive and\n"
-      "drawing on the Surface writes into it (pass a bytearray for that).\n"
-      "pixels must hold at least pitch * h bytes; the size is not checked.\n"
-      "size is (w, h) and format an SDL2.PIXELFORMAT_* value. A depth of 0\n"
-      "or less takes the depth from format; a pitch of 0 or less means w\n"
-      "times the format's bytes per pixel." },
+      "drawing on the Surface writes into it. size is (w, h) and format an\n"
+      "SDL2.PIXELFORMAT_* value (not a YUV one). A depth of 0 or less takes\n"
+      "the depth from format; a pitch of 0 or less means packed rows: w\n"
+      "times the format's bytes per pixel (rounded up to whole bytes, under\n"
+      "8 bits). Raises TypeError for a read-only buffer such as bytes, and\n"
+      "ValueError for a negative size, a pitch shorter than a row, or\n"
+      "pixels shorter than pitch * h bytes." },
 
     { "GetPixelFormatName",     PySDL_GetPixelFormatName,     METH_O,
       "GetPixelFormatName($module, format, /)\n--\n\n"
@@ -272,8 +277,11 @@ static PyMethodDef pysdl_PyMethodDefs[] = {
       "CreateSoftwareRenderer($module, surface, /)\n--\n\n"
       "Return a new software Renderer that draws into surface.\n"
       "\n"
-      "surface must be a Surface (TypeError otherwise). The Renderer does\n"
-      "not keep surface alive: hold a reference to it while drawing." },
+      "surface must be a Surface (TypeError otherwise); the Renderer keeps\n"
+      "it alive. If SDL frees the surface itself (a window surface after a\n"
+      "resize or with its window, a Texture.LockToSurface() surface on\n"
+      "Unlock()), the Renderer is destroyed then, along with its textures:\n"
+      "the objects stay but their methods raise." },
     { "ComposeCustomBlendMode", PySDL_ComposeCustomBlendMode, METH_VARARGS,
       "ComposeCustomBlendMode($module, src_color_factor, dst_color_factor, color_operation, src_alpha_factor, dst_alpha_factor, alpha_operation, /)\n--\n\n"
       "Return a custom blend mode built from factors and operations.\n"
@@ -448,7 +456,8 @@ static PyMethodDef pysdl_PyMethodDefs[] = {
       "GetAudioDeviceName($module, index, iscapture=False, /)\n--\n\n"
       "Return the name of playback (or capture) device index.\n"
       "\n"
-      "index runs from 0 to GetNumAudioDevices(iscapture) - 1." },
+      "index runs from 0 to GetNumAudioDevices(iscapture) - 1; SDL2.error\n"
+      "for any other index, or if audio is not initialised." },
 
     { "Delay",                    PySDL_Delay,                    METH_O,
       "Delay($module, ms, /)\n--\n\n"
@@ -744,15 +753,30 @@ static PyObject * PySDL_QuitSubSystem(PyObject *self, PyObject *arg) {
     if(-1 == flags && PyErr_Occurred()) {
         return NULL;
     }
-    SDL_QuitSubSystem((Uint32)flags);
-    PySDL_CheckVideoGone();  // subsystems are refcounted: only if video really stopped
+    // Quitting audio (or timers) joins threads that may be waiting for the GIL
+    // to run a Python callback: release it.
+    Py_BEGIN_ALLOW_THREADS
+        SDL_QuitSubSystem((Uint32)flags);
+    Py_END_ALLOW_THREADS
+    PySDL_CheckSubsystemsGone();  // subsystems are refcounted: only what really stopped
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Quit(PyObject *self, PyObject *ign) {
-    SDL_Quit();
-    PySDL_InvalidateWindows();  // SDL_Quit destroyed every window
+    Py_BEGIN_ALLOW_THREADS  // as in QuitSubSystem
+        SDL_Quit();
+    Py_END_ALLOW_THREADS
+    PySDL_CheckSubsystemsGone();  // SDL_Quit stopped every subsystem
     Py_RETURN_NONE;
+}
+
+void PySDL_CheckSubsystemsGone(void) {
+    PySDL_CheckVideoGone();
+    PySDL_CheckAudioGone();
+    PySDL_CheckGameControllersGone();  // controllers before the joysticks under them
+    PySDL_CheckJoysticksGone();
+    PySDL_CheckHapticsGone();
+    PySDL_CheckSensorsGone();
 }
 
 static PyObject * PySDL_GetError(PyObject *self, PyObject *ign) {
@@ -770,20 +794,28 @@ static PyObject * PySDL_GetPlatform(PyObject *self, PyObject *ign) {
 }
 
 static PyObject * PySDL_GetCurrentVideoDriver(PyObject *self, PyObject *ign) {
-    return PyUnicode_FromString(SDL_GetCurrentVideoDriver());
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if(NULL == driver) {
+        Py_RETURN_NONE;  // video not initialised
+    }
+    return PyUnicode_FromString(driver);
 }
 
 static PyObject * PySDL_GetVideoDrivers(PyObject *self, PyObject *ign) {
-    PyObject *list;
-    int count;
-    int idx;
-
-    count = SDL_GetNumVideoDrivers();
-    list = PyList_New(count);
-    for(idx = 0; idx < count; ++idx) {
-        PyList_SetItem(list, idx, PyUnicode_FromString(SDL_GetVideoDriver(idx)));
+    int count = SDL_GetNumVideoDrivers();
+    PyObject *list = PyList_New(count > 0 ? count : 0);
+    if(NULL == list) {
+        return NULL;
     }
-
+    for(int idx = 0; idx < count; ++idx) {
+        const char *name = SDL_GetVideoDriver(idx);
+        PyObject *item = PyUnicode_FromString(name ? name : "");
+        if(NULL == item) {
+            Py_DECREF(list);
+            return NULL;
+        }
+        PyList_SET_ITEM(list, idx, item);
+    }
     return list;
 }
 
@@ -818,7 +850,11 @@ static PyObject * PySDL_LoadBMP(PyObject *self, PyObject *arg) {
 }
 
 static PyObject * PySDL_ShowCursor(PyObject *self, PyObject *args) {
-    SDL_ShowCursor(PyLong_AsLong(args));
+    long toggle = PyLong_AsLong(args);
+    if(-1 == toggle && PyErr_Occurred()) {
+        return NULL;
+    }
+    SDL_ShowCursor((int)toggle);
     Py_RETURN_NONE;
 }
 
@@ -855,6 +891,45 @@ static PyObject * PySDL_CreateRGBSurface(PyObject *self, PyObject *args, PyObjec
     return (PyObject *)pysdl_Surface;
 }
 
+// SDL neither copies nor checks a ...From surface's pixels: check that the
+// buffer holds h rows of *pitch bytes of format, filling in a pitch of 0 or
+// less as packed rows (the least pitch newer SDL accepts). Returns 0 with an
+// exception set on failure.
+static int _check_surface_pixels(const Py_buffer *pixels, int w, int h, Uint32 format, int *pitch) {
+    if(w < 0 || h < 0) {
+        PyErr_SetString(PyExc_ValueError, "size must not be negative");
+        return 0;
+    }
+    if(SDL_PIXELFORMAT_UNKNOWN == format) {
+        PyErr_SetString(pysdl_Error, "Unknown pixel format");
+        return 0;
+    }
+    if(SDL_ISPIXELFORMAT_FOURCC(format)) {
+        // SDL2 rejects these; SDL3 (sdl2-compat) would read chroma planes past pitch * h.
+        PyErr_SetString(pysdl_Error, "YUV (FOURCC) formats are not supported for surfaces");
+        return 0;
+    }
+    Sint64 row = (SDL_BITSPERPIXEL(format) >= 8)
+        ? (Sint64)w * SDL_BYTESPERPIXEL(format)
+        : ((Sint64)w * SDL_BITSPERPIXEL(format) + 7) / 8;
+    if(*pitch <= 0) {
+        if(row > INT_MAX) {
+            PyErr_SetString(PyExc_OverflowError, "size is too large");
+            return 0;
+        }
+        *pitch = (int)row;
+    } else if(*pitch < row) {
+        PyErr_Format(PyExc_ValueError, "pitch %d is shorter than a row of %lld bytes", *pitch, (long long)row);
+        return 0;
+    }
+    Sint64 need = (Sint64)*pitch * h;
+    if(pixels->len < need) {
+        PyErr_Format(PyExc_ValueError, "pixels holds %zd bytes, needs %lld", pixels->len, (long long)need);
+        return 0;
+    }
+    return 1;
+}
+
 static PyObject * PySDL_CreateRGBSurfaceFrom(PyObject *self, PyObject *args, PyObject *kwds) {
     Py_buffer pixels;
     int w = 0;
@@ -868,9 +943,14 @@ static PyObject * PySDL_CreateRGBSurfaceFrom(PyObject *self, PyObject *args, PyO
 
     static char *kwlist[] = {"pixels", "size", "depth", "rmask", "gmask", "bmask", "amask", "pitch", NULL};
 
-    int ok = PyArg_ParseTupleAndKeywords(args, kwds, "y*(ii)|iIIIIi", kwlist,
+    // Writable: SDL draws into the buffer.
+    int ok = PyArg_ParseTupleAndKeywords(args, kwds, "w*(ii)|iIIIIi", kwlist,
         &pixels, &w, &h, &d, &rmask, &gmask, &bmask, &amask, &pitch);
     if(!ok) {
+        return NULL;
+    }
+    if(!_check_surface_pixels(&pixels, w, h, SDL_MasksToPixelFormatEnum(d, rmask, gmask, bmask, amask), &pitch)) {
+        PyBuffer_Release(&pixels);
         return NULL;
     }
 
@@ -880,9 +960,6 @@ static PyObject * PySDL_CreateRGBSurfaceFrom(PyObject *self, PyObject *args, PyO
         return NULL;
     }
 
-    if(pitch <= 0) {
-        pitch = w * (d >> 3);
-    }
     pysdl_Surface->surface = SDL_CreateRGBSurfaceFrom(pixels.buf, w, h, d, pitch, rmask, gmask, bmask, amask);
     if(NULL == pysdl_Surface->surface) {
         Py_DECREF(pysdl_Surface);
@@ -934,15 +1011,17 @@ static PyObject * PySDL_CreateRGBSurfaceWithFormatFrom(PyObject *self, PyObject 
     unsigned int format;
 
     static char *kwlist[] = {"pixels", "size", "format", "depth", "pitch", NULL};
-    if(!PyArg_ParseTupleAndKeywords(args, kwds, "y*(ii)I|ii", kwlist,
+    // Writable: SDL draws into the buffer.
+    if(!PyArg_ParseTupleAndKeywords(args, kwds, "w*(ii)I|ii", kwlist,
         &pixels, &w, &h, &format, &depth, &pitch)) {
         return NULL;
     }
     if(depth <= 0) {
         depth = SDL_BITSPERPIXEL(format);
     }
-    if(pitch <= 0) {
-        pitch = w * SDL_BYTESPERPIXEL(format);
+    if(!_check_surface_pixels(&pixels, w, h, format, &pitch)) {
+        PyBuffer_Release(&pixels);
+        return NULL;
     }
 
     PySDL_Surface *pysdl_Surface = (PySDL_Surface *)PySDL_New(&PySDL_Surface_Type);
@@ -1137,17 +1216,26 @@ static PyObject * PySDL_CreateSoftwareRenderer(PyObject *self, PyObject *arg) {
         return NULL;
     }
 
+    SDL_Surface *surface = ((PySDL_Surface *)arg)->surface;
+    if(NULL == surface) {
+        PyErr_SetString(pysdl_Error, "Surface is not initialised");
+        return NULL;
+    }
+
     PySDL_Renderer *pysdl_Renderer = (PySDL_Renderer *)PySDL_New(&PySDL_Renderer_Type);
     if(NULL == pysdl_Renderer) {
         return NULL;
     }
 
-    pysdl_Renderer->renderer = SDL_CreateSoftwareRenderer(((PySDL_Surface *)arg)->surface);
+    pysdl_Renderer->renderer = SDL_CreateSoftwareRenderer(surface);
     if(NULL == pysdl_Renderer->renderer) {
         Py_DECREF(pysdl_Renderer);
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
+    // SDL draws straight into the surface: it must outlive the renderer
+    // (PySDL_RendererSurfaceGone covers SDL freeing it first).
+    pysdl_Renderer->surface = Py_NewRef(arg);
 
     return (PyObject *)pysdl_Renderer;
 }
@@ -1317,9 +1405,13 @@ static PyObject * PySDL_GetDisplayMode(PyObject *self, PyObject *args) {
 }
 
 static PyObject * PySDL_GetDesktopDisplayMode(PyObject *self, PyObject *args) {
+    long display = PyLong_AsLong(args);
+    if(-1 == display && PyErr_Occurred()) {
+        return NULL;
+    }
     SDL_DisplayMode dm;
 
-    if(0 > SDL_GetDesktopDisplayMode(PyLong_AsLong(args), &dm)) {
+    if(0 > SDL_GetDesktopDisplayMode((int)display, &dm)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1328,9 +1420,13 @@ static PyObject * PySDL_GetDesktopDisplayMode(PyObject *self, PyObject *args) {
 }
 
 static PyObject * PySDL_GetCurrentDisplayMode(PyObject *self, PyObject *args) {
+    long display = PyLong_AsLong(args);
+    if(-1 == display && PyErr_Occurred()) {
+        return NULL;
+    }
     SDL_DisplayMode dm;
 
-    if(0 > SDL_GetCurrentDisplayMode(PyLong_AsLong(args), &dm)) {
+    if(0 > SDL_GetCurrentDisplayMode((int)display, &dm)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1339,9 +1435,13 @@ static PyObject * PySDL_GetCurrentDisplayMode(PyObject *self, PyObject *args) {
 }
 
 static PyObject * PySDL_GetDisplayBounds(PyObject *self, PyObject *args) {
+    long display = PyLong_AsLong(args);
+    if(-1 == display && PyErr_Occurred()) {
+        return NULL;
+    }
     SDL_Rect rect;
 
-    if(0 > SDL_GetDisplayBounds(PyLong_AsLong(args), &rect)) {
+    if(0 > SDL_GetDisplayBounds((int)display, &rect)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1350,11 +1450,15 @@ static PyObject * PySDL_GetDisplayBounds(PyObject *self, PyObject *args) {
 }
 
 static PyObject * PySDL_GetDisplayDPI(PyObject *self, PyObject *args) {
+    long display = PyLong_AsLong(args);
+    if(-1 == display && PyErr_Occurred()) {
+        return NULL;
+    }
     float ddpi = 0;
     float hdpi = 0;
     float vdpi = 0;
 
-    if(0 > SDL_GetDisplayDPI(PyLong_AsLong(args), &ddpi, &hdpi, &vdpi)) {
+    if(0 > SDL_GetDisplayDPI((int)display, &ddpi, &hdpi, &vdpi)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1366,7 +1470,7 @@ static PyObject * PySDL_GL_SetAttribute(PyObject *self, PyObject *args) {
     int attrib;
     int value;
 
-    if(0 > PyArg_ParseTuple(args, "ii", &attrib, &value)) {
+    if(!PyArg_ParseTuple(args, "ii", &attrib, &value)) {
         return NULL;
     }
 
@@ -1379,10 +1483,13 @@ static PyObject * PySDL_GL_SetAttribute(PyObject *self, PyObject *args) {
 }
 
 static PyObject * PySDL_GL_GetAttribute(PyObject *self, PyObject *arg) {
-    int attribute = PyLong_AsLong(arg);
-    int value;
+    long attribute = PyLong_AsLong(arg);
+    if(-1 == attribute && PyErr_Occurred()) {
+        return NULL;
+    }
+    int value = 0;
 
-    if(0 > SDL_GL_GetAttribute(attribute, &value)) {
+    if(0 > SDL_GL_GetAttribute((SDL_GLattr)attribute, &value)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1410,9 +1517,12 @@ static PyObject * PySDL_GL_ExtensionSupported(PyObject *self, PyObject *arg) {
 }
 
 static PyObject * PySDL_GL_SetSwapInterval(PyObject *self, PyObject *arg) {
-    int value = PyLong_AsLong(arg);
+    long value = PyLong_AsLong(arg);
+    if(-1 == value && PyErr_Occurred()) {  // -1 itself is valid (adaptive vsync)
+        return NULL;
+    }
 
-    if(0 > SDL_GL_SetSwapInterval(value)) {
+    if(0 > SDL_GL_SetSwapInterval((int)value)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -1433,14 +1543,26 @@ static PyObject * PySDL_GetRenderDriverInfo(PyObject *self, PyObject *args) {
     PyObject *list;
     PyObject *ret;
 
-    if(0 > SDL_GetRenderDriverInfo(PyLong_AsLong(args), &ri)) {
+    long index = PyLong_AsLong(args);
+    if(-1 == index && PyErr_Occurred()) {
+        return NULL;
+    }
+    if(0 > SDL_GetRenderDriverInfo((int)index, &ri)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
 
     list = PyList_New(ri.num_texture_formats);
+    if(NULL == list) {
+        return NULL;
+    }
     for(uint32_t idx = 0; idx < ri.num_texture_formats; ++idx) {
-        PyList_SetItem(list, idx, PyLong_FromUnsignedLong(ri.texture_formats[idx]));
+        PyObject *format = PyLong_FromUnsignedLong(ri.texture_formats[idx]);
+        if(NULL == format) {
+            Py_DECREF(list);
+            return NULL;
+        }
+        PyList_SET_ITEM(list, idx, format);
     }
 
     ret = Py_BuildValue("(sIOii)", ri.name, ri.flags, list, ri.max_texture_width, ri.max_texture_height);
@@ -1452,7 +1574,7 @@ static PyObject * PySDL_GetRenderDriverInfo(PyObject *self, PyObject *args) {
 
 static PyObject * PySDL_GetNumAudioDevices(PyObject *self, PyObject *args) {
     int isCapture = 0;
-    if(0 > PyArg_ParseTuple(args, "|p", &isCapture)) {
+    if(!PyArg_ParseTuple(args, "|p", &isCapture)) {
         return NULL;
     }
 
@@ -1463,11 +1585,16 @@ static PyObject * PySDL_GetAudioDeviceName(PyObject *self, PyObject *args) {
     int idx;
     int isCapture = 0;
 
-    if(0 > PyArg_ParseTuple(args, "i|p", &idx, &isCapture)) {
+    if(!PyArg_ParseTuple(args, "i|p", &idx, &isCapture)) {
         return NULL;
     }
 
-    return PyUnicode_FromString(SDL_GetAudioDeviceName(idx, isCapture));
+    const char *name = SDL_GetAudioDeviceName(idx, isCapture);
+    if(NULL == name) {  // bad index, or audio not initialised
+        PyErr_SetString(pysdl_Error, SDL_GetError());
+        return NULL;
+    }
+    return PyUnicode_FromString(name);
 }
 
 static PyObject * PySDL_Delay(PyObject *self, PyObject *arg) {

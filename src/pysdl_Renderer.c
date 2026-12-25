@@ -237,8 +237,12 @@ static PyMethodDef PySDL_Renderer_methods[] = {
       "Return the pixels of rect (x, y, w, h) of the target, or of the whole\n"
       "output if rect is None, as bytes in format.\n"
       "\n"
-      "The rows are packed: w times the bytes per pixel each. Slow; meant\n"
-      "for screenshots and tests, not every frame." },
+      "The rows are packed: w times the bytes per pixel each. SDL reads only\n"
+      "what lies inside the viewport; the rest of the result is zero bytes.\n"
+      "Raises ValueError for a rect of negative size (or a 2-item rect) and\n"
+      "for format 0, a YUV format or one of under 8 bits per pixel; convert\n"
+      "the result with SDL2.ConvertPixels() instead. Slow; meant for\n"
+      "screenshots and tests, not every frame." },
 
     { "GetRendererInfo",          (PyCFunction)PySDL_Renderer_GetRendererInfo,          METH_NOARGS,
       "GetRendererInfo($self, /)\n--\n\n"
@@ -362,7 +366,13 @@ void PySDL_TextureForget(PySDL_Texture *texture) {
 }
 
 static void _invalidate_renderer(SDL_Renderer *renderer, PySDL_Renderer *owner) {
+    // Invalidating a texture empties its LockToSurface Surface, which can
+    // destroy a software renderer drawing into that (PySDL_RendererSurfaceGone)
+    // and so shrink _textures under this loop: recheck the bound every time.
     for(Py_ssize_t idx = _textures.len - 1; idx >= 0; --idx) {
+        if(idx >= _textures.len) {
+            continue;
+        }
         PySDL_Texture *texture = (PySDL_Texture *)_textures.items[idx];
         if(texture->renderer == renderer) {
             PySDL_RegistryRemove(&_textures, (PyObject *)texture);
@@ -373,6 +383,22 @@ static void _invalidate_renderer(SDL_Renderer *renderer, PySDL_Renderer *owner) 
         PySDL_Renderer *other = (PySDL_Renderer *)_renderers.items[idx];
         if(other != owner && other->renderer == renderer) {
             other->renderer = NULL;
+        }
+    }
+}
+
+// SDL has freed, or is about to free, the SDL surface behind `surface` (see
+// PySDL_SurfaceDetach: a window surface after a resize or with its window or
+// video, a LockToSurface surface on unlock). A software renderer drawing into
+// it would draw into freed memory from now on, so destroy it now rather than
+// in its owner's dealloc: its textures and wrappers are invalidated as there.
+void PySDL_RendererSurfaceGone(PySDL_Surface *surface) {
+    for(Py_ssize_t idx = 0; idx < _renderers.len; ++idx) {
+        PySDL_Renderer *owner = (PySDL_Renderer *)_renderers.items[idx];
+        if(owner->surface == (PyObject *)surface && NULL != owner->renderer && owner->shouldFree) {
+            SDL_Renderer *renderer = owner->renderer;
+            _invalidate_renderer(renderer, NULL);  // nulls owner->renderer as well
+            SDL_DestroyRenderer(renderer);
         }
     }
 }
@@ -402,6 +428,7 @@ static int PySDL_Renderer_Type_init(PySDL_Renderer *self, PyObject *args, PyObje
     self->renderer = NULL;
     self->target = NULL;
     self->shouldFree = 1;
+    self->surface = NULL;  // a repeated __init__ leaks it, like target: the old renderer may still use it
     if(0 > PySDL_RegistryAdd(&_renderers, (PyObject *)self)) {
         return -1;
     }
@@ -433,6 +460,7 @@ static void PySDL_Renderer_Type_dealloc(PySDL_Renderer *self) {
         }
         self->renderer = NULL;
     }
+    Py_XDECREF(self->surface);  // only now: destroying the renderer may still draw into it
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
@@ -502,6 +530,10 @@ static SDL_FRect * _frects(PyObject *seq, int *count) {
 static PyObject * PySDL_Renderer_CreateTextureFromSurface(PySDL_Renderer *self, PyObject *arg) {
     if(!PyObject_TypeCheck(arg, &PySDL_Surface_Type)) {
         PyErr_SetString(PyExc_TypeError, "expected an SDL2.Surface");
+        return NULL;
+    }
+    if(NULL == ((PySDL_Surface *)arg)->surface) {
+        PyErr_SetString(pysdl_Error, "Surface is not initialised");
         return NULL;
     }
 
@@ -1039,7 +1071,7 @@ static PyObject * PySDL_Renderer_SetViewport(PySDL_Renderer *self, PyObject *arg
 }
 
 static PyObject * PySDL_Renderer_GetViewport(PySDL_Renderer *self, PyObject *ign) {
-    SDL_Rect rect;
+    SDL_Rect rect = {0, 0, 0, 0};  // SDL writes nothing for an invalid renderer
     SDL_RenderGetViewport(self->renderer, &rect);
     return RectToPy(&rect);
 }
@@ -1060,7 +1092,7 @@ static PyObject * PySDL_Renderer_SetClipRect(PySDL_Renderer *self, PyObject *arg
 }
 
 static PyObject * PySDL_Renderer_GetClipRect(PySDL_Renderer *self, PyObject *ign) {
-    SDL_Rect rect;
+    SDL_Rect rect = {0, 0, 0, 0};  // SDL writes nothing for an invalid renderer
     SDL_RenderGetClipRect(self->renderer, &rect);
     return RectToPy(&rect);
 }
@@ -1173,30 +1205,42 @@ static PyObject * PySDL_Renderer_ReadPixels(PySDL_Renderer *self, PyObject *args
         return NULL;
     }
 
-    SDL_Rect rect;
-    SDL_Rect *rp = NULL;
+    // The buffer is sized from SDL_BYTESPERPIXEL: for format 0 (SDL's "the
+    // target's format"), a bitmap format or a YUV format SDL would write more.
+    if(SDL_ISPIXELFORMAT_FOURCC(format) || 0 == SDL_BYTESPERPIXEL(format)) {
+        PyErr_SetString(PyExc_ValueError, "format must be a non-YUV pixel format of whole bytes per pixel");
+        return NULL;
+    }
+
+    // SDL always gets a rect: it reads only the rect's overlap with the
+    // viewport and writes it at its place within the rect, so a viewport
+    // larger than the output can't make it write past the buffer.
+    SDL_Rect rect = {0, 0, 0, 0};
     if(rect_py && rect_py != Py_None) {
         if(!PyToRect(rect_py, &rect)) {
             return NULL;
         }
-        rp = &rect;
-    }
-
-    int w, h;
-    if(rp) {
-        w = rect.w;
-        h = rect.h;
-    } else if(0 > SDL_GetRendererOutputSize(self->renderer, &w, &h)) {
+        if(rect.w < 0 || rect.h < 0) {
+            PyErr_SetString(PyExc_ValueError, "rect must be (x, y, w, h) with w and h >= 0");
+            return NULL;
+        }
+    } else if(0 > SDL_GetRendererOutputSize(self->renderer, &rect.w, &rect.h)) {
         return _raise();
     }
 
-    int pitch = w * SDL_BYTESPERPIXEL(format);
-    PyObject *buffer = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)pitch * h);
-    if(NULL == buffer) {
+    Sint64 pitch = (Sint64)rect.w * SDL_BYTESPERPIXEL(format);
+    Sint64 size = pitch * rect.h;
+    if(pitch > INT_MAX || size > PY_SSIZE_T_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "rect is too large");
         return NULL;
     }
+    PyObject *buffer = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)size);
+    if(NULL == buffer || 0 == size) {
+        return buffer;
+    }
+    memset(PyBytes_AS_STRING(buffer), 0, (size_t)size);  // SDL skips what is outside the viewport
 
-    if(0 > SDL_RenderReadPixels(self->renderer, rp, format, PyBytes_AS_STRING(buffer), pitch)) {
+    if(0 > SDL_RenderReadPixels(self->renderer, &rect, format, PyBytes_AS_STRING(buffer), (int)pitch)) {
         Py_DECREF(buffer);
         return _raise();
     }
@@ -1219,7 +1263,12 @@ static PyObject * PySDL_Renderer_GetRendererInfo(PySDL_Renderer *self, PyObject 
         return NULL;
     }
     for(Uint32 idx = 0; idx < info.num_texture_formats; ++idx) {
-        PyList_SET_ITEM(formats, idx, PyLong_FromUnsignedLong(info.texture_formats[idx]));
+        PyObject *item = PyLong_FromUnsignedLong(info.texture_formats[idx]);
+        if(NULL == item) {
+            Py_DECREF(formats);
+            return NULL;
+        }
+        PyList_SET_ITEM(formats, idx, item);
     }
 
     PyObject *result = Py_BuildValue("(sIOii)",

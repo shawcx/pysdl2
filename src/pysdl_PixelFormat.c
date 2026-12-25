@@ -33,7 +33,8 @@ static PyMethodDef PySDL_PixelFormat_methods[] = {
       "Use an SDL2.Palette for this indexed format.\n"
       "\n"
       "SDL counts its own reference to the palette, so the Palette object\n"
-      "may be dropped afterwards. Raises TypeError for anything else." },
+      "may be dropped afterwards. Raises TypeError for anything else, and\n"
+      "SDL2.error for an empty Palette (SDL2.Palette() or ncolors <= 0)." },
     { NULL }
 };
 
@@ -183,7 +184,13 @@ static PyObject * PySDL_PixelFormat_SetPalette(PySDL_PixelFormat *self, PyObject
         PyErr_SetString(PyExc_TypeError, "expected an SDL2.Palette");
         return NULL;
     }
-    if(0 > SDL_SetPixelFormatPalette(fmt, ((PySDL_Palette *)arg)->palette)) {
+    // A NULL palette would make SDL silently drop the format's palette.
+    SDL_Palette *palette = ((PySDL_Palette *)arg)->palette;
+    if(NULL == palette) {
+        PyErr_SetString(pysdl_Error, "Palette is not initialized");
+        return NULL;
+    }
+    if(0 > SDL_SetPixelFormatPalette(fmt, palette)) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }

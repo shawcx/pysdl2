@@ -65,6 +65,113 @@ def test_lock_region(sdl, renderer):
         tex.Unlock()
 
 
+def test_lock_view_ends_inside_the_texture(sdl, renderer):
+    # The last pixels of the texture: SDL's memory ends (8 - 2) * 4 bytes
+    # before the view does, so only each row's own pixels may go back.
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA8888, sdl.TEXTUREACCESS_STREAMING, (8, 8))
+    view, pitch = tex.Lock((6, 6, 2, 2))
+    try:
+        assert len(view) == pitch * 2
+        view[:] = b'\xff' * len(view)
+    finally:
+        tex.Unlock()
+
+
+def test_lock_rejects_bad_rects(sdl, renderer):
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA8888, sdl.TEXTUREACCESS_STREAMING, (8, 8))
+    for rect in [(1, 1), (0, 0, 0, 4), (0, 0, 4, -1), (-1, 0, 4, 4), (6, 0, 4, 4), (0, 6, 4, 4)]:
+        with pytest.raises(ValueError):
+            tex.Lock(rect)
+    if hasattr(tex, 'LockToSurface'):
+        with pytest.raises(ValueError):
+            tex.LockToSurface((1, 1))  # SDL would clip it to a silent 0x0 lock
+    view, pitch = tex.Lock((0, 0, 8, 8))  # nothing was left locked
+    tex.Unlock()
+
+
+def _software_target(sdl, size=(4, 4)):
+    surface = sdl.CreateRGBSurfaceWithFormat(size, sdl.PIXELFORMAT_RGBA32)
+    return surface, sdl.CreateSoftwareRenderer(surface)
+
+
+def test_lock_view_is_copied_back_on_unlock(sdl):
+    surface, renderer = _software_target(sdl)
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STREAMING, (4, 4))
+    view, pitch = tex.Lock()
+    for row in range(4):
+        view[row * pitch:row * pitch + 16] = bytes([10, 20, 30, 255]) * 4
+    tex.Unlock()
+    view[0:4] = bytes([99, 99, 99, 99])  # after Unlock: lands nowhere
+    renderer.Copy(tex)
+    renderer.RenderFlush()
+    assert surface.pixels == bytes([10, 20, 30, 255]) * 16
+
+    view, pitch = tex.Lock((1, 1, 2, 2))  # only the rect's pixels go back
+    view[0:8] = bytes([1, 2, 3, 255]) * 2
+    view[pitch:pitch + 8] = bytes([1, 2, 3, 255]) * 2
+    tex.Unlock()
+    renderer.Copy(tex)
+    renderer.RenderFlush()
+    pixels = surface.pixels
+    assert pixels[1 * 16 + 4:1 * 16 + 12] == bytes([1, 2, 3, 255]) * 2
+    assert pixels[2 * 16 + 4:2 * 16 + 12] == bytes([1, 2, 3, 255]) * 2
+    assert pixels[0:16] == bytes([10, 20, 30, 255]) * 4
+    assert pixels[1 * 16:1 * 16 + 4] == bytes([10, 20, 30, 255])
+
+
+def test_lock_twice_raises(sdl, renderer):
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STREAMING, (4, 4))
+    tex.Lock()
+    with pytest.raises(sdl.error):
+        tex.Lock()
+    if hasattr(tex, 'LockToSurface'):
+        with pytest.raises(sdl.error):
+            tex.LockToSurface()
+        tex.Unlock()
+        tex.LockToSurface()
+        with pytest.raises(sdl.error):
+            tex.Lock()
+    tex.Unlock()
+
+
+def test_lock_view_outlives_texture(sdl):
+    import gc
+    _, renderer = _software_target(sdl)
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STREAMING, (4, 4))
+    view, pitch = tex.Lock()
+    del tex  # destroyed while locked: nothing is copied into it
+    gc.collect()
+    view[:] = b'\xff' * len(view)  # Python-owned memory: harmless
+
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STREAMING, (4, 4))
+    view, pitch = tex.Lock()
+    del renderer  # frees the texture under the lock
+    gc.collect()
+    view[:] = b'\xff' * len(view)
+    tex.Unlock()  # no copy into the freed texture
+    with pytest.raises(sdl.error):
+        tex.Lock()
+
+
+def test_update_checks_buffer_size(sdl, static_texture):
+    # 4x4 RGBA8888: rect (0, 0, 2, 2) at pitch 16 reads 16 + 8 bytes.
+    static_texture.Update(b'\x80' * 24, (0, 0, 2, 2), 16)
+    with pytest.raises(ValueError):
+        static_texture.Update(b'\x80' * 23, (0, 0, 2, 2), 16)
+    with pytest.raises(ValueError):
+        static_texture.Update(b'\x80' * 63)  # whole texture, packed rows
+    with pytest.raises(ValueError):
+        static_texture.Update(b'\x80' * 64, pitch=8)  # shorter than a row
+    static_texture.Update(bytearray(64))
+
+
+def test_update_yuv_texture_checks_chroma(sdl, renderer):
+    tex = sdl.Texture(renderer, sdl.PIXELFORMAT_IYUV, sdl.TEXTUREACCESS_STREAMING, (4, 4))
+    tex.Update(b'\x80' * 24)  # 16 bytes of Y, then 4 of U and 4 of V
+    with pytest.raises(ValueError):
+        tex.Update(b'\x80' * 16)  # SDL would read the chroma planes past the end
+
+
 # --- phase 12: LockToSurface, UpdateNV ------------------------------------
 
 def test_lock_to_surface(sdl, renderer):

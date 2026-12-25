@@ -29,6 +29,8 @@ static PyMethodDef PySDL_Audio_methods[] = {
       "a recording device. format is an SDL2.AUDIO_* constant; 0 for freq,\n"
       "format, channels or samples lets SDL choose. flags ORs\n"
       "SDL2.AUDIO_ALLOW_*_CHANGE: what the obtained spec may differ in.\n"
+      "ValueError is raised for a negative freq, or a format, channels or\n"
+      "samples outside 0..65535, 0..255 and 0..65535.\n"
       "\n"
       "callback runs on SDL's audio thread. For playback it is called as\n"
       "callback(nbytes, userdata) and returns bytes; anything else, or too\n"
@@ -87,7 +89,10 @@ PyTypeObject PySDL_Audio_Type = {
                     "An audio device; call Open() to open one.\n"
                     "\n"
                     "Close() or dropping the object closes the device and releases\n"
-                    "its callback. One Audio object holds one open device at a time.",
+                    "its callback. One Audio object holds one open device at a time.\n"
+                    "Every other method raises SDL2.error while no device is open,\n"
+                    "including after audio shuts down (Quit, AudioQuit, AudioInit,\n"
+                    "QuitSubSystem(SDL2.INIT_AUDIO)), which closes every device.",
     .tp_methods   = PySDL_Audio_methods,
     .tp_init      = (initproc)PySDL_Audio_Type_init,
     .tp_new       = PyType_GenericNew
@@ -152,13 +157,23 @@ static void _capture_callback(void *data, Uint8 *stream, int len) {
     PySDL_ThreadLeave(gil);
 }
 
+// Every Audio wrapper that has opened a device. When audio shuts down SDL
+// closes every device and later hands the same ids out again, so the wrappers'
+// ids are zeroed (PySDL_CheckAudioGone) and a zero id never reaches SDL.
+static PySDL_Registry _audios;
+
+// tp_new zero-fills the wrapper (no device, no callback); there is nothing to
+// set up, so a second __init__ call leaves an open device alone.
 static int PySDL_Audio_Type_init(PySDL_Audio *self, PyObject *args, PyObject *kwds) {
-    self->deviceId = 0;
-    self->pycallback = NULL;
+    static char *kwlist[] = {NULL};
+    if(!PyArg_ParseTupleAndKeywords(args, kwds, ":Audio", kwlist)) {
+        return -1;
+    }
     return 0;
 }
 
 static void PySDL_Audio_Type_dealloc(PySDL_Audio *self) {
+    PySDL_RegistryRemove(&_audios, (PyObject *)self);
     if(0 != self->deviceId) {
         Py_BEGIN_ALLOW_THREADS
             SDL_CloseAudioDevice(self->deviceId);
@@ -169,9 +184,18 @@ static void PySDL_Audio_Type_dealloc(PySDL_Audio *self) {
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
+// The open device's id, or 0 with SDL2.error set.
+static SDL_AudioDeviceID _dev(PySDL_Audio *self) {
+    if(0 == self->deviceId) {
+        PyErr_SetString(pysdl_Error, "Audio device is not open");
+    }
+    return self->deviceId;
+}
+
 static PyObject * PySDL_Audio_Open(PySDL_Audio *self, PyObject *args, PyObject *kwds) {
     char *deviceName = NULL;
     int capture = 0;
+    int freq = 0, format = 0, channels = 0, samples = 0;
     SDL_AudioSpec want;
     SDL_AudioSpec have;
     int flags = SDL_AUDIO_ALLOW_ANY_CHANGE;
@@ -193,13 +217,39 @@ static PyObject * PySDL_Audio_Open(PySDL_Audio *self, PyObject *args, PyObject *
 
     // deviceName defaults to NULL: the system's default output/capture device.
     static char *kwlist[] = {"deviceName", "capture", "freq", "format", "channels", "samples", "flags", "callback", "userdata", NULL};
+    // format / channels / samples are Uint16 / Uint8 / Uint16 in the spec:
+    // parse ints and range-check them rather than writing ints into them.
     int ok = PyArg_ParseTupleAndKeywords(args, kwds, "|ziiiiiiOO", kwlist,
-        &deviceName, &capture, &want.freq, &want.format, &want.channels, &want.samples, &flags, &callback, &userdata);
+        &deviceName, &capture, &freq, &format, &channels, &samples, &flags, &callback, &userdata);
     if(!ok) {
         return NULL;
     }
+    if(freq < 0) {
+        PyErr_SetString(PyExc_ValueError, "freq must be >= 0");
+        return NULL;
+    }
+    if(format < 0 || format > 0xFFFF) {
+        PyErr_SetString(PyExc_ValueError, "format must be in 0..65535");
+        return NULL;
+    }
+    if(channels < 0 || channels > 0xFF) {
+        PyErr_SetString(PyExc_ValueError, "channels must be in 0..255");
+        return NULL;
+    }
+    if(samples < 0 || samples > 0xFFFF) {
+        PyErr_SetString(PyExc_ValueError, "samples must be in 0..65535");
+        return NULL;
+    }
+    want.freq     = freq;
+    want.format   = (SDL_AudioFormat)format;
+    want.channels = (Uint8)channels;
+    want.samples  = (Uint16)samples;
     if(deviceName && deviceName[0] == '\0') {
         deviceName = NULL;  // "" is not a valid device name; treat it as default
+    }
+
+    if(0 > PySDL_RegistryAdd(&_audios, (PyObject *)self)) {
+        return NULL;
     }
 
     PyObject *cbtuple = NULL;
@@ -233,11 +283,12 @@ static PyObject * PySDL_Audio_Open(PySDL_Audio *self, PyObject *args, PyObject *
 }
 
 static PyObject * PySDL_Audio_Close(PySDL_Audio *self, PyObject *ign) {
-    if(0 != self->deviceId) {
+    SDL_AudioDeviceID id = self->deviceId;
+    if(0 != id) {
         // Drop the GIL: SDL_CloseAudioDevice joins the callback thread, which
         // is itself trying to re-acquire the GIL.
         Py_BEGIN_ALLOW_THREADS
-            SDL_CloseAudioDevice(self->deviceId);
+            SDL_CloseAudioDevice(id);
         Py_END_ALLOW_THREADS
         self->deviceId = 0;
     }
@@ -246,34 +297,50 @@ static PyObject * PySDL_Audio_Close(PySDL_Audio *self, PyObject *ign) {
 }
 
 static PyObject * PySDL_Audio_Lock(PySDL_Audio *self, PyObject *ign) {
+    SDL_AudioDeviceID id = _dev(self);
+    if(0 == id) {
+        return NULL;
+    }
     Py_BEGIN_ALLOW_THREADS
-        SDL_LockAudioDevice(self->deviceId);
+        SDL_LockAudioDevice(id);
     Py_END_ALLOW_THREADS
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Audio_Unlock(PySDL_Audio *self, PyObject *ign) {
-    SDL_UnlockAudioDevice(self->deviceId);
+    SDL_AudioDeviceID id = _dev(self);
+    if(0 == id) {
+        return NULL;
+    }
+    SDL_UnlockAudioDevice(id);
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Audio_Pause(PySDL_Audio *self, PyObject *arg) {
+    SDL_AudioDeviceID id = _dev(self);
+    if(0 == id) {
+        return NULL;
+    }
     int pause = PyObject_IsTrue(arg);
     if(-1 == pause) {
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS
-        SDL_PauseAudioDevice(self->deviceId, pause);
+        SDL_PauseAudioDevice(id, pause);
     Py_END_ALLOW_THREADS
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Audio_Queue(PySDL_Audio *self, PyObject *arg) {
+    SDL_AudioDeviceID id = _dev(self);
+    if(0 == id) {
+        return NULL;
+    }
     Py_buffer buffer;
     if(0 > PyObject_GetBuffer(arg, &buffer, PyBUF_SIMPLE)) {
         return NULL;
     }
-    int rc = SDL_QueueAudio(self->deviceId, buffer.buf, (Uint32)buffer.len);
+    int rc = SDL_QueueAudio(id, buffer.buf, (Uint32)buffer.len);
     PyBuffer_Release(&buffer);
     if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
@@ -283,6 +350,10 @@ static PyObject * PySDL_Audio_Queue(PySDL_Audio *self, PyObject *arg) {
 }
 
 static PyObject * PySDL_Audio_Dequeue(PySDL_Audio *self, PyObject *arg) {
+    SDL_AudioDeviceID id = _dev(self);
+    if(0 == id) {
+        return NULL;
+    }
     long length = PyLong_AsLong(arg);
     if(-1 == length && PyErr_Occurred()) {
         return NULL;
@@ -296,7 +367,7 @@ static PyObject * PySDL_Audio_Dequeue(PySDL_Audio *self, PyObject *arg) {
     if(NULL == buffer) {
         return NULL;
     }
-    Uint32 returned = SDL_DequeueAudio(self->deviceId, PyBytes_AS_STRING(buffer), (Uint32)length);
+    Uint32 returned = SDL_DequeueAudio(id, PyBytes_AS_STRING(buffer), (Uint32)length);
     if((Uint32)length != returned && 0 > _PyBytes_Resize(&buffer, returned)) {
         return NULL;
     }
@@ -304,16 +375,22 @@ static PyObject * PySDL_Audio_Dequeue(PySDL_Audio *self, PyObject *arg) {
 }
 
 static PyObject * PySDL_Audio_GetQueueSize(PySDL_Audio *self, PyObject *ign) {
-    return PyLong_FromUnsignedLong(SDL_GetQueuedAudioSize(self->deviceId));
+    SDL_AudioDeviceID id = _dev(self);
+    return id ? PyLong_FromUnsignedLong(SDL_GetQueuedAudioSize(id)) : NULL;
 }
 
 static PyObject * PySDL_Audio_ClearQueued(PySDL_Audio *self, PyObject *ign) {
-    SDL_ClearQueuedAudio(self->deviceId);
+    SDL_AudioDeviceID id = _dev(self);
+    if(0 == id) {
+        return NULL;
+    }
+    SDL_ClearQueuedAudio(id);
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Audio_GetStatus(PySDL_Audio *self, PyObject *ign) {
-    return PyLong_FromLong(SDL_GetAudioDeviceStatus(self->deviceId));
+    SDL_AudioDeviceID id = _dev(self);
+    return id ? PyLong_FromLong(SDL_GetAudioDeviceStatus(id)) : NULL;
 }
 
 //=========================================================
@@ -341,12 +418,30 @@ static PyObject * PySDL_GetCurrentAudioDriver(PyObject *self, PyObject *ign) {
     return PyUnicode_FromString(name);
 }
 
+// SDL_AudioQuit closes every device, joining its audio thread, which may be
+// waiting for the GIL to run a Python callback: so the GIL is released.
+static void _audio_quit(void) {
+    Py_BEGIN_ALLOW_THREADS
+        SDL_AudioQuit();
+    Py_END_ALLOW_THREADS
+    PySDL_CheckAudioGone();
+}
+
 static PyObject * PySDL_AudioInit(PyObject *self, PyObject *arg) {
-    const char *driver = PyUnicode_AsUTF8(arg);
+    const char *driver = PyUnicode_AsUTF8(arg);  // the str (arg) stays alive for the call
     if(NULL == driver) {
         return NULL;
     }
-    if(0 > SDL_AudioInit(driver)) {
+    // SDL_AudioInit first shuts down audio that is running. Do that here, so
+    // it happens without the GIL and the old devices' wrappers are dropped.
+    if(NULL != SDL_GetCurrentAudioDriver()) {
+        _audio_quit();
+    }
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+        rc = SDL_AudioInit(driver);
+    Py_END_ALLOW_THREADS
+    if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
@@ -354,42 +449,25 @@ static PyObject * PySDL_AudioInit(PyObject *self, PyObject *arg) {
 }
 
 static PyObject * PySDL_AudioQuit(PyObject *self, PyObject *ign) {
-    SDL_AudioQuit();
+    _audio_quit();
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_LoadWAV(PyObject *self, PyObject *arg) {
-    SDL_RWops *rw = NULL;
-    Py_buffer bytes;
-    bytes.obj = NULL;
-
-    if(PyBytes_Check(arg) || PyByteArray_Check(arg)) {
-        if(0 > PyObject_GetBuffer(arg, &bytes, PyBUF_SIMPLE)) {
-            return NULL;
-        }
-        rw = SDL_RWFromConstMem(bytes.buf, (int)bytes.len);
-    } else {
-        const char *path = PyUnicode_AsUTF8(arg);
-        if(NULL == path) {
-            return NULL;
-        }
-        rw = SDL_RWFromFile(path, "rb");
-    }
+    Py_buffer view;
+    SDL_RWops *rw = PySDL_RWFromObject(arg, &view);
     if(NULL == rw) {
-        if(bytes.obj) {
-            PyBuffer_Release(&bytes);
-        }
-        PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
 
     SDL_AudioSpec spec;
     Uint8 *audio = NULL;
     Uint32 length = 0;
-    SDL_AudioSpec *result = SDL_LoadWAV_RW(rw, 1, &spec, &audio, &length);
-    if(bytes.obj) {
-        PyBuffer_Release(&bytes);
-    }
+    SDL_AudioSpec *result;
+    Py_BEGIN_ALLOW_THREADS
+        result = SDL_LoadWAV_RW(rw, 1, &spec, &audio, &length);
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&view);
     if(NULL == result) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
@@ -477,17 +555,22 @@ PyMethodDef pysdl_audio_methods[] = {
       "initialised." },
     { "AudioInit",            PySDL_AudioInit,            METH_O,
       "AudioInit($module, driver_name, /)\n--\n\n"
-      "Initialise audio with the named driver (a str)." },
+      "Initialise audio with the named driver (a str).\n"
+      "\n"
+      "Audio that is already running is shut down first, as by AudioQuit()." },
     { "AudioQuit",            PySDL_AudioQuit,            METH_NOARGS,
       "AudioQuit($module, /)\n--\n\n"
-      "Shut down the audio driver started by AudioInit, closing every open\n"
-      "device." },
+      "Shut down the audio driver, closing every open device.\n"
+      "\n"
+      "Waits for running callbacks to finish (the GIL is released). Every\n"
+      "Audio object is left closed and releases its callback." },
     { "LoadWAV",              PySDL_LoadWAV,              METH_O,
       "LoadWAV($module, src, /)\n--\n\n"
       "Load a WAV file; return ((freq, format, channels, samples), data).\n"
       "\n"
-      "src is a path (str) or the file's contents as bytes or bytearray;\n"
-      "data is the decoded audio as bytes." },
+      "src is a path (str or os.PathLike) or the file's contents as a\n"
+      "bytes-like object; data is the decoded audio as bytes. The GIL is\n"
+      "released while loading." },
     { "MixAudioFormat",       PySDL_MixAudioFormat,       METH_VARARGS,
       "MixAudioFormat($module, dst, src, format, volume=SDL2.MIX_MAXVOLUME, /)\n--\n\n"
       "Return a copy of dst with src mixed into it.\n"
@@ -514,3 +597,29 @@ PyMethodDef pysdl_audio_methods[] = {
     { NULL }
 };
 
+
+void PySDL_CheckAudioGone(void) {
+    if(NULL != SDL_GetCurrentAudioDriver()) {
+        return;  // audio still runs (subsystems are refcounted)
+    }
+    // SDL closed every device and joined its thread: forget the ids (SDL will
+    // reuse them) and release the callbacks, which nothing can call any more.
+    for(Py_ssize_t idx = 0; idx < _audios.len; ++idx) {
+        ((PySDL_Audio *)_audios.items[idx])->deviceId = 0;
+    }
+    // Releasing a callback can run Python code that drops Audio wrappers (and
+    // so edits _audios): take one at a time and rescan.
+    for(;;) {
+        PyObject *callback = NULL;
+        for(Py_ssize_t idx = 0; idx < _audios.len && NULL == callback; ++idx) {
+            PySDL_Audio *audio = (PySDL_Audio *)_audios.items[idx];
+            callback = audio->pycallback;
+            audio->pycallback = NULL;
+        }
+        if(NULL == callback) {
+            break;
+        }
+        Py_DECREF(callback);
+    }
+    PySDL_InvalidateAudioStreams();
+}

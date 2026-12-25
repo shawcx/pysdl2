@@ -1,7 +1,10 @@
 '''Audio: the callback trampoline (phase 0), plus drivers, queueing, LoadWAV,
 mixing, and AudioStream resampling (phase 8).'''
 
+import os
 import struct
+import subprocess
+import sys
 import time
 
 import pytest
@@ -154,3 +157,188 @@ def test_uninitialised_audio_stream_is_guarded(sdl):
         sdl.AudioStream().Put(b'\x00')
     with pytest.raises(sdl.error):
         sdl.AudioStream().Available()
+
+
+# --- C bug fixes -----------------------------------------------------------
+
+def _run_script(sdl, code, timeout=30, env=None):
+    '''Run `code` in a fresh interpreter (audio shutdown is process-wide); it
+    must print "ok". The timeout turns a deadlock into a failure.'''
+    env = dict(os.environ, PYTHONPATH=os.path.dirname(sdl.__file__), **(env or {}))
+    out = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True,
+                         text=True, timeout=timeout)
+    assert out.returncode == 0 and out.stdout.strip().endswith('ok'), out.stderr or out.stdout
+
+
+def test_audio_quit_with_python_callback_does_not_deadlock(sdl):
+    # SDL_AudioQuit joins the audio thread, which waits for the GIL to run the
+    # Python callback; AudioQuit, AudioInit (which restarts audio), Quit and
+    # QuitSubSystem must release the GIL. A long switch interval keeps the
+    # audio thread queued on the GIL while the main thread spins, so the old
+    # code hangs reliably.
+    _run_script(sdl, '''
+import sys, time, weakref, SDL2
+sys.setswitchinterval(0.05)
+stops = (SDL2.AudioQuit, lambda: SDL2.AudioInit("dummy"),
+         lambda: SDL2.QuitSubSystem(SDL2.INIT_AUDIO), SDL2.Quit)
+for restart in stops * 2:
+    SDL2.Quit()                    # reset SDL's subsystem refcounts
+    SDL2.Init(SDL2.INIT_AUDIO)
+    calls = []
+    def callback(n, userdata):
+        calls.append(n)
+        return bytes(n)
+    ref = weakref.ref(callback)
+    audio = SDL2.Audio()
+    audio.Open(freq=48000, channels=1, samples=256, callback=callback)
+    audio.Pause(0)
+    deadline = time.monotonic() + 0.2
+    while time.monotonic() < deadline or not calls:
+        pass
+    restart()
+    del callback
+    assert ref() is None, "callback not released once audio stopped"
+    try:
+        audio.GetStatus()
+        raise SystemExit("device id still in use after audio stopped")
+    except SDL2.error:
+        pass
+print("ok")
+''')
+
+
+def test_stale_device_ids_are_dropped_when_audio_stops(sdl):
+    # SDL hands out the same device id again once audio restarts: an Audio
+    # object from before must not act on (or close) the new device.
+    _run_script(sdl, '''
+import gc, SDL2
+
+def stop_and_restart(how):
+    if how == "AudioQuit":
+        SDL2.AudioQuit(); SDL2.AudioInit("dummy")
+    elif how == "AudioInit":
+        SDL2.AudioInit("dummy")
+    elif how == "QuitSubSystem":
+        SDL2.QuitSubSystem(SDL2.INIT_AUDIO); SDL2.InitSubSystem(SDL2.INIT_AUDIO)
+    else:
+        SDL2.Quit(); SDL2.Init(SDL2.INIT_AUDIO)
+
+SDL2.Init(SDL2.INIT_AUDIO)
+for how in ("AudioQuit", "AudioInit", "QuitSubSystem", "Quit"):
+    old = SDL2.Audio()
+    old.Open(freq=44100, channels=1, samples=512)
+    stop_and_restart(how)
+    for method, args in (("Pause", (0,)), ("Lock", ()), ("Unlock", ()), ("Queue", (b"\\0\\0",)),
+                         ("Dequeue", (2,)), ("GetQueueSize", ()), ("ClearQueued", ()),
+                         ("GetStatus", ())):
+        try:
+            getattr(old, method)(*args)
+            raise SystemExit(f"{how}: {method} still reaches SDL")
+        except SDL2.error:
+            pass
+    new = SDL2.Audio()
+    new.Open(freq=44100, channels=1, samples=512)   # SDL2 reuses the old id here
+    del old
+    gc.collect()                                     # must not close `new`
+    new.Queue(b"\\0\\0" * 100)
+    assert new.GetQueueSize() == 200, how
+    assert new.GetStatus() == SDL2.AUDIO_PAUSED, how
+    new.Close()
+    new.Close()                                      # closing twice is still fine
+print("ok")
+''')
+
+
+def test_unopened_audio_methods_raise(sdl):
+    audio = sdl.Audio()
+    for method, args in (('Pause', (0,)), ('Lock', ()), ('Unlock', ()), ('Queue', (b'\0\0',)),
+                         ('Dequeue', (2,)), ('GetQueueSize', ()), ('ClearQueued', ()),
+                         ('GetStatus', ())):
+        with pytest.raises(sdl.error, match='not open'):
+            getattr(audio, method)(*args)
+    audio.Close()  # a no-op, as before
+
+
+def test_audio_rejects_constructor_arguments(sdl):
+    with pytest.raises(TypeError):
+        sdl.Audio(1, 2)
+    with pytest.raises(TypeError):
+        sdl.Audio(freq=44100)
+    audio = sdl.Audio()
+    audio.Open(freq=44100, channels=1, samples=512)
+    audio.__init__()  # re-running __init__ must not forget the open device
+    assert audio.GetStatus() == sdl.AUDIO_PAUSED
+    audio.Close()
+
+
+def test_open_spec_fields_are_range_checked(sdl):
+    audio = sdl.Audio()
+    # flags=0: SDL converts to exactly what was asked for, so every field must
+    # arrive intact in its SDL_AudioSpec slot.
+    spec = audio.Open(freq=22050, format=sdl.AUDIO_U16MSB, channels=2, samples=1024, flags=0)
+    assert spec == (22050, sdl.AUDIO_U16MSB, 2, 1024)
+    audio.Close()
+    for bad in ({'freq': -1}, {'format': 0x10000}, {'format': -1}, {'channels': 256},
+                {'channels': -1}, {'samples': 65536}, {'samples': -1}):
+        with pytest.raises(ValueError):
+            audio.Open(**bad)
+    # nothing was opened by the failed calls
+    with pytest.raises(sdl.error, match='not open'):
+        audio.GetStatus()
+
+
+def test_load_wav_accepts_pathlike_and_buffers(sdl, tmp_path):
+    pcm = struct.pack('<50h', *range(-25, 25))
+    wav = _make_wav(pcm)
+    path = tmp_path / 'tone.wav'
+    path.write_bytes(wav)
+    for src in (path, str(path), wav, bytearray(wav), memoryview(wav)):
+        spec, data = sdl.LoadWAV(src)
+        assert data == pcm
+    with pytest.raises(sdl.error):
+        sdl.LoadWAV(tmp_path / 'missing.wav')
+    with pytest.raises(TypeError):
+        sdl.LoadWAV(42)
+
+
+def test_audio_stream_survives_audio_quit_without_libsamplerate(sdl):
+    _run_script(sdl, '''
+import SDL2
+SDL2.Init(SDL2.INIT_AUDIO)
+resampling = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 44100)
+same_rate = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_F32SYS, 2, 22050)
+SDL2.QuitSubSystem(SDL2.INIT_AUDIO)
+for stream in (resampling, same_rate):
+    stream.Put(bytes(4000))
+    stream.Flush()
+    assert stream.Available() > 0
+print("ok")
+''', env={'SDL_AUDIO_RESAMPLING_MODE': 'default'})
+
+
+def test_libsamplerate_audio_stream_is_dropped_when_audio_stops(sdl):
+    # With SDL_AUDIO_RESAMPLING_MODE set, SDL2 resamples streams with
+    # libsamplerate, loaded at audio init and unloaded at audio shutdown; a
+    # stream from before can then be neither used nor freed.
+    _run_script(sdl, '''
+import gc, SDL2
+SDL2.Init(SDL2.INIT_AUDIO)
+stream = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 44100)
+other = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 44100)
+stream.Put(bytes(4000))
+SDL2.QuitSubSystem(SDL2.INIT_AUDIO)
+try:
+    stream.Put(bytes(4000))
+    raise SystemExit("stream still usable after audio stopped")
+except SDL2.error:
+    pass
+del stream, other
+gc.collect()                       # must not free through unloaded libsamplerate
+SDL2.Init(SDL2.INIT_AUDIO)
+stream = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 44100)
+stream.Put(bytes(4000))
+stream.Flush()
+assert stream.Available() > 0
+SDL2.Quit()
+print("ok")
+''', env={'SDL_AUDIO_RESAMPLING_MODE': 'fast'})

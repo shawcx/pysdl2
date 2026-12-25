@@ -239,8 +239,29 @@ static PyObject * PySDL_PushEvent(PyObject *self, PyObject *args, PyObject *kwds
     SDL_Event event;
     SDL_memset(&event, 0, sizeof(event));
     event.type = type;
-    event.user.code = code;
-    event.user.windowID = windowID;
+    switch(type) {
+    // These carry a pointer or text that PushEvent has no way to supply, and
+    // user.windowID / user.code overlap it. SDL copies *syswm.msg as it queues
+    // the event; _event() reads and frees drop.file; sdl2-compat crashes
+    // converting text events and loses drop.file whatever we put there.
+    case SDL_SYSWMEVENT:
+    case SDL_TEXTEDITING:
+    case SDL_TEXTINPUT:
+#if SDL_VERSION_ATLEAST(2,0,22)
+    case SDL_TEXTEDITING_EXT:
+#endif
+    case SDL_DROPFILE:
+    case SDL_DROPTEXT:
+        PyErr_Format(PyExc_ValueError, "PushEvent cannot make events of type 0x%x", type);
+        return NULL;
+    case SDL_DROPBEGIN:
+    case SDL_DROPCOMPLETE:
+        event.drop.windowID = windowID;  // drop.file stays NULL
+        break;
+    default:
+        event.user.code = code;
+        event.user.windowID = windowID;
+    }
 
     int rc;
     Py_BEGIN_ALLOW_THREADS
@@ -565,9 +586,12 @@ PyMethodDef pysdl_events_methods[] = {
       "filter dropped it.\n"
       "\n"
       "type is SDL2.USEREVENT or a type from RegisterEvents; such events come\n"
-      "back with data (code, windowID). Safe to call from any thread; the\n"
-      "filter and event watches run before it returns, with the GIL\n"
-      "released." },
+      "back with data (code, windowID). Other types get code and windowID in\n"
+      "the same place, except DROPBEGIN / DROPCOMPLETE, which take windowID\n"
+      "only. Types whose data PushEvent can't fill in (SYSWMEVENT,\n"
+      "TEXTINPUT, TEXTEDITING, TEXTEDITING_EXT, DROPFILE, DROPTEXT) raise\n"
+      "ValueError. Safe to call from any thread; the filter and event\n"
+      "watches run before it returns, with the GIL released." },
     { "PeepEvents",        PySDL_PeepEvents,        METH_VARARGS,
       "PeepEvents($module, numevents, action=SDL2.PEEKEVENT, minType=SDL2.FIRSTEVENT, maxType=SDL2.LASTEVENT, /)\n--\n\n"
       "Return up to numevents queued events with types in minType..maxType,\n"

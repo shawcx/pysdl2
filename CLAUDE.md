@@ -126,7 +126,10 @@ helpers (mostly in `pysdl_util.c`). Every `.c` file includes only this.
   `str` for `TEXTINPUT`, `None` for `QUIT` and unknown types), plus
   `PollEvent` / `WaitEvent` / `PushEvent` / `PeepEvents` / filters etc. `_event`
   takes a `consume` flag — 1 frees the `drop.file` string SDL handed us, 0 when
-  the event still belongs to SDL (event filter, `SDL_PEEKEVENT`).
+  the event still belongs to SDL (event filter, `SDL_PEEKEVENT`). `PushEvent`
+  refuses types with a pointer or text payload (`SYSWMEVENT`, `DROPFILE` /
+  `DROPTEXT`, the text events): it can't fill them, `user.code` / `windowID`
+  overlap the pointer, and sdl2-compat converts pushed events with a raw memcpy.
 - `src/pysdl_Window.c`, `pysdl_Renderer.c`, `pysdl_Surface.c`, `pysdl_Texture.c`,
   `pysdl_Audio.c`, `pysdl_AudioStream.c`, `pysdl_PixelFormat.c`, `pysdl_Palette.c`,
   `pysdl_Cursor.c`, `pysdl_Joystick.c`, `pysdl_GameController.c`, `pysdl_Timer.c`,
@@ -172,8 +175,9 @@ helpers (mostly in `pysdl_util.c`). Every `.c` file includes only this.
 
 Each wrapper struct is `PyObject_HEAD` plus one raw SDL pointer/handle (plus
 tracking fields where needed: `Surface`/`Window`/`Renderer`/`Cursor`.`shouldFree`,
-`Renderer.target`, `Texture.locked`, `Texture.renderer`, `Audio.pycallback`,
-`Surface.pixels`, `Surface.window_id`). The SDL pointer is
+`Renderer.target`, `Renderer.surface`, `Texture.locked`, `Texture.renderer`,
+`Texture.lockbuf` (+ `lockpixels`/`lockpitch`/`lockrows`/`lockrowlen`),
+`Audio.pycallback`, `Surface.pixels`, `Surface.window_id`). The SDL pointer is
 filled in either by `tp_init` (public construction) or afterwards by the C code
 that allocated the wrapper with `PySDL_New(&PySDL_X_Type)`; it is released in
 `tp_dealloc` unless `shouldFree` is 0 (a *borrowed* pointer SDL still owns —
@@ -183,8 +187,10 @@ that allocated the wrapper with `PySDL_New(&PySDL_X_Type)`; it is released in
 the current cursor is one of ours, so only SDL's default cursor is ever borrowed. A borrowed pointer SDL frees while Python may still
 hold it gets swapped out rather than left dangling: `PySDL_SurfaceDetach()`
 points a Surface at a fresh empty 0x0 surface (without freeing the old one),
-since Surface methods dereference `->surface` without checks. `Texture.Unlock`
-(and the texture's dealloc) does this for the `LockToSurface` Surface.
+so a stale Surface stays harmless. `Texture.Unlock` (and the texture's dealloc)
+does this for the `LockToSurface` Surface. Every Surface method and attribute
+also goes through a `_surf()` guard that raises for a NULL surface (an
+`SDL2.Surface()` made from Python).
 
 **Window invalidation** (`pysdl_Window.c`, built on `PySDL_Registry` in
 `pysdl_util.c` — a list of *borrowed* wrapper pointers each wrapper adds itself
@@ -214,6 +220,11 @@ to and removes in `tp_dealloc`):
   "redraw").
 - Renderers and textures are **not** freed by video shutdown (SDL keeps them
   until `SDL_DestroyRenderer`), so they need no invalidation for `Quit`.
+- `CreateSoftwareRenderer` keeps its Surface alive (`Renderer.surface`, released
+  after `SDL_DestroyRenderer`). When SDL frees that surface itself (a window
+  surface, a `LockToSurface` surface), `PySDL_SurfaceDetach()` calls
+  `PySDL_RendererSurfaceGone()`, which destroys the software renderer and
+  invalidates its textures first. `_invalidate_renderer` may be re-entered.
 
 **Renderer / texture invalidation** (`pysdl_Renderer.c`): `SDL_DestroyRenderer`
 frees every texture of that renderer. Every `Renderer` wrapper registers in
@@ -225,11 +236,36 @@ owning Renderer's dealloc invalidates that renderer's textures
 its borrowed wrappers before `SDL_DestroyRenderer`. SDL calls that read a NULL
 texture as "none" (`SetRenderTarget`, `RenderGeometry`, `RenderGeometryRaw`)
 take Texture args through `_texture_arg()`, which raises instead.
+`Texture.Lock()` returns a memoryview of a Python-owned bytearray copy
+(`pitch * h` bytes, pinned by `Texture.lockbuf`), never of SDL's locked memory:
+`Unlock` copies each row's `w` pixels back before `SDL_UnlockTexture`; dealloc and
+invalidation drop it without copying. A view kept past `Unlock` is harmless.
+
+**Subsystem shutdown**: when a subsystem stops SDL closes every device of that
+kind. `Quit` / `QuitSubSystem` call `PySDL_CheckSubsystemsGone()` (`pysdl.c`),
+which runs `PySDL_CheckVideoGone()` and one `PySDL_Check*Gone()` per device kind;
+each acts only if its subsystem really stopped. Audio: every opened `Audio`
+is in the `_audios` registry; `PySDL_CheckAudioGone()` (also run by `AudioQuit`
+and `AudioInit`, which restarts audio) zeroes each `deviceId` (SDL reuses ids)
+and releases its callback, and a zero id makes every method but `Close` raise
+(`_dev()`). It also calls `PySDL_InvalidateAudioStreams()`: a resampling
+`AudioStream` created while `SDL_AUDIO_RESAMPLING_MODE` was set may use
+libsamplerate, which SDL unloads with audio, so such streams (`_src_streams`)
+are nulled and leaked rather than freed.
+Joysticks, controllers, haptics and sensors register in `tp_init` (`_joysticks`,
+`_controllers`, `_haptics`, `_sensors`) and are nulled when `SDL_WasInit` says
+their subsystem stopped — controllers when *either* the game-controller or the
+joystick subsystem stopped, since quitting joysticks frees the joysticks under
+running controllers. The `JoystickAttachVirtualEx` callback dict is pruned by
+"is this instance id still attached", not cleared: on SDL >= 2.30 a virtual
+joystick can be attached before `INIT_JOYSTICK` and outlives its quit.
 Joystick/controller lookups
 (`JoystickFromInstanceID`, `GameControllerFromPlayerIndex`,
 `GameController.GetJoystick()`, …) avoid borrowing:
 they re-open the device by index (`PySDL_JoystickIndexForInstance`), which bumps
-SDL's refcount and yields an owned wrapper.
+SDL's refcount and yields an owned wrapper. They allocate the wrapper first, then
+look up, find the index and open under one `SDL_LockJoysticks` hold, with the
+GIL released.
 
 `Window`, `Audio`, `AudioStream`, `Renderer`, `Texture`, `PixelFormat`,
 `Palette`, `Cursor`, `Joystick`, `GameController`, `Timer`, `Haptic`, and
@@ -254,6 +290,11 @@ so `Mix_PlayChannel(-1, Chunk(...))` with a temporary doesn't cut out.
 bytes-backed `Music` and `Mix_QuickLoad_RAW` chunks pin their buffer (music
 streams from it). `Mix_Quit` can unload decoder libraries, so `Music` carries a
 `session` like `Font`: after `Mix_Quit` it raises and is leaked, not freed.
+SDL_mixer checks channel numbers poorly (nothing below -1, `Mix_GroupChannel`
+accepts one past the end, and `Mix_CloseAudio` frees the channel array but keeps
+the count), so the binding validates every channel itself against
+`_num_channels()`, which is 0 while audio is closed: a missing channel gets
+SDL_mixer's own "no channel" result, and `Play` / `FadeIn` / effects raise.
 `Mix_QuickLoad_WAV` is deliberately absent — it takes no length and trusts the
 WAV header.
 
@@ -263,7 +304,8 @@ released only after `TTF_CloseFont`), and `session`. `TTF_CloseFont` after the
 last `TTF_Quit` touches freed FreeType state, so the `TTF_Quit` wrapper advances
 a module-level session counter when SDL_ttf actually shuts down; a font from an
 older session raises on use and is dropped without being closed. `Surface` is still constructed only via
-module/Window/Renderer functions.
+module/Window/Renderer functions (`SDL2.Surface()` gives an empty wrapper whose
+methods raise).
 
 `SDL2.Timer(interval, callback)` registers `SDL_AddTimer`; the callback runs on
 SDL's timer thread through the `PySDL_ThreadEnter` trampoline and returns the
@@ -281,14 +323,21 @@ removal doesn't synchronise with in-flight calls needs the same treatment.
 `Window.GetWindowSurface()` sets `shouldFree = 0` (and is tracked, see above). It also holds a `Py_buffer
 pixels` (`pixels.obj == NULL` unless it is a `…SurfaceFrom` surface) that keeps
 the caller's buffer alive for the surface's lifetime — SDL does not copy it.
+That buffer must be writable (`w*`) and at least `pitch * h` bytes: SDL writes
+into it whenever something draws on the surface.
 
 ### Threading
 
-Blocking SDL calls (`SDL_LoadBMP`, `IMG_Load`, `SDL_WaitEvent`,
-`SDL_GL_SwapWindow`, `SDL_Delay`) are wrapped in `Py_BEGIN_ALLOW_THREADS` /
-`Py_END_ALLOW_THREADS`. This is **mandatory** for any SDL call that can block on
-the audio callback thread (`SDL_CloseAudioDevice`, `SDL_LockAudioDevice`,
-`SDL_PauseAudioDevice`): that thread needs the GIL, so holding it here deadlocks.
+Blocking SDL calls (`SDL_LoadBMP`, `SDL_LoadWAV_RW`, `IMG_Load`, `SDL_WaitEvent`,
+`SDL_GL_SwapWindow`, `SDL_Delay`, message boxes) are wrapped in
+`Py_BEGIN_ALLOW_THREADS` / `Py_END_ALLOW_THREADS`. This is **mandatory** for any
+SDL call that can block on the audio callback thread (`SDL_CloseAudioDevice`,
+`SDL_LockAudioDevice`, `SDL_PauseAudioDevice`, `SDL_AudioQuit`, `SDL_AudioInit`,
+`SDL_QuitSubSystem`, `SDL_Quit`): that thread needs the GIL, so holding it here
+deadlocks. When the GIL is released around a call whose arguments came from
+mutable Python containers, hold strong references to everything SDL reads
+(copy lists to tuples), and read raw pointers out of wrappers last
+(`ShowMessageBox`).
 
 Audio uses SDL's callback thread. `Audio.Open(..., callback=fn, userdata=obj)`
 stores `(fn, userdata)` as a tuple in both `SDL_AudioSpec.userdata` and the
@@ -320,6 +369,15 @@ effects has *one* trampoline registration that runs that channel's list
 effects when it stops, and the done trampoline empties the list.
 `tests/test_mixer.py` has a subprocess stress test (re-entrant callbacks while
 the main thread hammers `Mix_*`) whose timeout catches a regression.
+
+**Joysticks and sensors** follow the same rule: SDL holds the joystick lock
+while it pushes events (to Python watchers) and calls virtual-joystick
+callbacks, and most joystick calls take that lock (on SDL >= 2.26), so every
+joystick, game-controller and sensor SDL call runs in a per-file `UNLOCKED(...)`
+with strings `SDL_strdup`'d inside it — `LockJoysticks` / `LockSensors`, the
+`*Update` and `*EventState` calls included, and `PySDL_JoystickIndexForInstance`.
+Don't hold `SDL_LockJoysticks` across other SDL calls beyond those lookups:
+under sdl2-compat it is a private mutex that SDL3 never takes.
 
 New off-main-thread callbacks (timers, event filters) must follow the same
 `PySDL_ThreadEnter` / `PySDL_ThreadLeave` pattern, and the trampoline takes its
@@ -356,10 +414,13 @@ alive:
   `-1`, a 3-item colour sets `a = 255`). Check the return — they raise and
   return 0 on bad input. Pass `None` for optional rect args; guard with
   `if (arg && arg != Py_None)` since an omitted optional stays `NULL`.
-- Anything that reads a file (`LoadBMP`, `LoadImage`, `Renderer.LoadTexture`,
-  `IMG_*`) takes a path or the file's bytes through `PySDL_RWFromObject`;
-  anything that writes one (`Surface.SavePNG` / `SaveJPG`) returns `bytes` when
-  no path is given. SDL_image's own new functions keep the `IMG_` prefix.
+- Anything that reads a file (`LoadBMP`, `LoadWAV`, `LoadImage`,
+  `Renderer.LoadTexture`, `LoadDollarTemplates`, `IMG_*`) takes a path or the
+  file's bytes through `PySDL_RWFromObject`; anything that writes one
+  (`Surface.SavePNG` / `SaveJPG`) returns `bytes` when no path is given. A
+  function that can only write to a path takes it with `PyUnicode_FSConverter`
+  and checks `SDL_RWclose` (buffered write errors show up there). SDL_image's
+  own new functions keep the `IMG_` prefix.
 - `PyToPixel(obj, format, &Uint32)` accepts an already-mapped int verbatim or
   maps an `(r,g,b[,a])` sequence through `format` — used for fill/colour-key.
 - Renderer draw primitives (`DrawPoint(s)`, `DrawLine(s)`, `DrawRect(s)`,

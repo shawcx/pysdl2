@@ -98,3 +98,39 @@ def test_composition_and_keyboard_reset(sdl):
     if hasattr(sdl, 'ResetKeyboard'):
         sdl.ResetKeyboard()
         assert all(not pressed for pressed in sdl.GetKeyState())
+
+
+def test_show_cursor_checks_argument(sdl):
+    with pytest.raises(TypeError):
+        sdl.ShowCursor('x')  # was SDL_ShowCursor(-1) with the TypeError pending
+    sdl.ShowCursor(sdl.ENABLE)
+
+
+# --- $1 gesture templates -------------------------------------------------
+
+def test_dollar_templates_files(sdl, tmp_path):
+    # No touch device records gestures under the dummy driver, so there are
+    # no templates: saving them all writes nothing and is not an error.
+    out = tmp_path / 'all.bin'
+    written = sdl.SaveAllDollarTemplates(out)  # os.PathLike, not just str
+    if sdl.GetNumTouchDevices() == 0:
+        assert written == 0
+    assert out.exists()
+    assert sdl.SaveAllDollarTemplates(str(out)) == written
+    with pytest.raises(sdl.error):
+        sdl.SaveDollarTemplate(12345, tmp_path / 'one.bin')  # unknown gesture: was silent
+
+    # A template is 64 (x, y) float pairs; touch id -1 loads it for every
+    # touch device and counts it even when there are none.
+    template = bytes(64 * 2 * 4)
+    path = tmp_path / 'template.bin'
+    path.write_bytes(template)
+    assert sdl.LoadDollarTemplates(-1, path) == 1
+    assert sdl.LoadDollarTemplates(-1, str(path)) == 1
+    assert sdl.LoadDollarTemplates(-1, template) == 1  # the file's contents
+    with pytest.raises(sdl.error):
+        sdl.LoadDollarTemplates(-1, b'')  # no template in it
+    with pytest.raises(sdl.error):
+        sdl.LoadDollarTemplates(-1, tmp_path / 'missing.bin')
+    with pytest.raises(sdl.error):
+        sdl.SaveAllDollarTemplates(tmp_path / 'no-such-dir' / 'all.bin')

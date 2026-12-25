@@ -21,6 +21,28 @@ def test_push_poll_roundtrip(sdl, drained):
     assert sdl.PollEvent() is None
 
 
+def test_push_event_refuses_types_it_cannot_fill(sdl, drained):
+    # code / windowID overlap these events' pointer or text: DROPFILE with
+    # windowID=1 once made PollEvent read and SDL_free address 0x1, and SDL
+    # itself copies *syswm.msg (NULL here) as it queues a SYSWMEVENT.
+    names = ('SYSWMEVENT', 'TEXTINPUT', 'TEXTEDITING', 'TEXTEDITING_EXT', 'DROPFILE', 'DROPTEXT')
+    for name in names:
+        if hasattr(sdl, name):
+            with pytest.raises(ValueError):
+                sdl.PushEvent(getattr(sdl, name), 0, 1)
+    assert sdl.PollEvent() is None
+
+
+def test_push_drop_begin_carries_window_id(sdl, drained):
+    assert sdl.PushEvent(sdl.DROPBEGIN, 5, 7) is True
+    assert sdl.PushEvent(sdl.DROPCOMPLETE, 5, 7) is True
+    events = sdl.PeepEvents(10, sdl.GETEVENT, sdl.DROPBEGIN, sdl.DROPCOMPLETE)
+    assert [kind for kind, _ in events] == [sdl.DROPBEGIN, sdl.DROPCOMPLETE]
+    # sdl2-compat loses the window id converting SDL2 drop events to SDL3.
+    if tuple(sdl.GetVersion()) < (2, 32, 50):
+        assert [data for _, data in events] == [(7,), (7,)]
+
+
 def test_has_event_and_flush(sdl, drained):
     a, b = drained, drained + 1
     sdl.PushEvent(a)

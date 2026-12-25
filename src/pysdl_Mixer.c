@@ -29,6 +29,9 @@
 // - Mix_QuickLoad_WAV is not wrapped: it takes no length and trusts the WAV
 //   header, so a short buffer reads out of bounds. SDL2.Chunk(bytes) is the
 //   safe equivalent.
+//
+// Channel numbers are checked here, not left to SDL_mixer (see "channel
+// arguments" below): with audio closed there are no channels.
 
 #define UNLOCKED(stmt) do { Py_BEGIN_ALLOW_THREADS stmt; Py_END_ALLOW_THREADS } while(0)
 
@@ -47,6 +50,96 @@ static int _int_arg(PyObject *arg, int *out) {
         return 0;
     }
     *out = (int)value;
+    return 1;
+}
+
+//=========================================================
+// channel arguments
+//=========================================================
+
+// SDL_mixer indexes its channel array after checking most channel numbers
+// only against the channel count (Mix_Volume, Mix_HaltChannel, Mix_Pause,
+// Mix_Playing, Mix_ExpireChannel, ...: -5 reads or writes before the array);
+// Mix_GroupChannel also accepts the count itself; Mix_PlayChannel returns a
+// channel past the end as if it had played there; Mix_Volume(-1) divides by
+// the count; and Mix_CloseAudio frees the array but keeps the count, so after
+// it every channel call reads freed memory. So the binding checks channels
+// itself, and calls that would name a channel that doesn't exist return what
+// SDL_mixer returns for one past the end, without calling it.
+
+// The channels that exist now: none while audio is closed. Neither call takes
+// the audio lock.
+static int _num_channels(void) {
+    return Mix_QuerySpec(NULL, NULL, NULL) ? Mix_AllocateChannels(-1) : 0;
+}
+
+// True if SDL_mixer must not see `which`: neither an existing channel nor -1
+// ("every channel") while there is at least one channel.
+static int _no_channel(int which) {
+    int count = _num_channels();
+    return (-1 == which) ? 0 == count : (which < 0 || which >= count);
+}
+
+// Mix_Paused takes any negative channel as "every channel".
+static int _no_channel_paused(int which) {
+    return _no_channel(which < 0 ? -1 : which);
+}
+
+// For the group (tag) calls, which walk every channel.
+static int _no_channels(int tag) {
+    return 0 == _num_channels();
+}
+
+// Mix_ReserveChannels: SDL_mixer < 2.6 stores a negative count, and the next
+// play on channel -1 then reads before the channel array.
+static int _reserve_channels(int num) {
+    return Mix_ReserveChannels(num < 0 ? 0 : num);
+}
+
+// Effects take an existing channel or MIX_CHANNEL_POST. SDL_mixer checks that
+// itself, but against the stale count after Mix_CloseAudio, and the positional
+// effects (Mix_SetPanning, ...) first grow a table to the channel number and
+// take any negative one as MIX_CHANNEL_POST. Sets the error SDL_mixer would.
+static int _effect_channel(int channel) {
+    if(MIX_CHANNEL_POST != channel && (channel < 0 || channel >= _num_channels())) {
+        PyErr_SetString(pysdl_Error, "Invalid channel number");
+        return 0;
+    }
+    return 1;
+}
+
+// The positional effects also read the device format, which SDL_mixer leaves
+// unset while audio is closed.
+static int _position_channel(int channel) {
+    if(!Mix_QuerySpec(NULL, NULL, NULL)) {
+        PyErr_SetString(pysdl_Error, "audio is not open (call SDL2.Mix_OpenAudio)");
+        return 0;
+    }
+    return _effect_channel(channel);
+}
+
+// Mix_PlayChannel / Mix_FadeInChannel: `which` must exist, or be -1 with audio
+// open. Sets SDL2.error and returns 0 otherwise.
+static int _play_channel(int which) {
+    if(!Mix_QuerySpec(NULL, NULL, NULL)) {
+        PyErr_SetString(pysdl_Error, "audio is not open (call SDL2.Mix_OpenAudio)");
+        return 0;
+    }
+    if(-1 != which && (which < 0 || which >= Mix_AllocateChannels(-1))) {
+        PyErr_Format(pysdl_Error, "Invalid channel number %d", which);
+        return 0;
+    }
+    return 1;
+}
+
+// The channel Mix_PlayChannel(-1, ...) picked does not exist when fewer
+// channels are left than Mix_ReserveChannels reserved: SDL_mixer then returns
+// the reserved count without playing anything.
+static int _played_on(int used) {
+    if(used >= Mix_AllocateChannels(-1)) {
+        PyErr_SetString(pysdl_Error, "No free channels available");
+        return 0;
+    }
     return 1;
 }
 
@@ -648,6 +741,15 @@ static PyObject * PySDL_Mix_AllocateChannels(PyObject *self, PyObject *args) {
     if(!PyArg_ParseTuple(args, "|i", &count)) {
         return NULL;
     }
+    if(!Mix_QuerySpec(NULL, NULL, NULL)) {
+        // No channels; and after Mix_CloseAudio SDL_mixer would halt the
+        // channels of its freed array. Mix_OpenAudio sets 8 channels anyway.
+        if(count < 0) {
+            return PyLong_FromLong(0);
+        }
+        PyErr_SetString(pysdl_Error, "audio is not open (call SDL2.Mix_OpenAudio)");
+        return NULL;
+    }
     int now;
     UNLOCKED(now = Mix_AllocateChannels(count));
     _forget_chunks_from(now);
@@ -804,7 +906,7 @@ static PyObject * PySDL_Mix_PlayChannel(PyObject *self, PyObject *args, PyObject
         return NULL;
     }
     PySDL_Chunk *chunk = _chunk_arg(chunk_py);
-    if(NULL == chunk) {
+    if(NULL == chunk || !_play_channel(channel)) {
         return NULL;
     }
     Mix_Chunk *mc = chunk->chunk;
@@ -813,7 +915,7 @@ static PyObject * PySDL_Mix_PlayChannel(PyObject *self, PyObject *args, PyObject
     if(0 > used) {
         return _raise();
     }
-    if(0 > _remember_chunk(used, chunk_py)) {
+    if(!_played_on(used) || 0 > _remember_chunk(used, chunk_py)) {
         return NULL;
     }
     return PyLong_FromLong(used);
@@ -828,7 +930,7 @@ static PyObject * PySDL_Mix_FadeInChannel(PyObject *self, PyObject *args, PyObje
         return NULL;
     }
     PySDL_Chunk *chunk = _chunk_arg(chunk_py);
-    if(NULL == chunk) {
+    if(NULL == chunk || !_play_channel(channel)) {
         return NULL;
     }
     Mix_Chunk *mc = chunk->chunk;
@@ -837,7 +939,7 @@ static PyObject * PySDL_Mix_FadeInChannel(PyObject *self, PyObject *args, PyObje
     if(0 > used) {
         return _raise();
     }
-    if(0 > _remember_chunk(used, chunk_py)) {
+    if(!_played_on(used) || 0 > _remember_chunk(used, chunk_py)) {
         return NULL;
     }
     return PyLong_FromLong(used);
@@ -848,6 +950,9 @@ static PyObject * PySDL_Mix_GetChunk(PyObject *self, PyObject *arg) {
     int channel;
     if(!_int_arg(arg, &channel)) {
         return NULL;
+    }
+    if(-1 == channel || _no_channel(channel)) {
+        Py_RETURN_NONE;
     }
     Mix_Chunk *chunk;
     UNLOCKED(chunk = Mix_GetChunk(channel));
@@ -866,35 +971,44 @@ static PyObject * PySDL_Mix_Volume(PyObject *self, PyObject *args) {
     if(!PyArg_ParseTuple(args, "i|i", &channel, &volume)) {
         return NULL;
     }
+    if(_no_channel(channel)) {
+        return PyLong_FromLong(0);
+    }
     int previous;
     UNLOCKED(previous = Mix_Volume(channel, volume));
     return PyLong_FromLong(previous);
 }
 
-// One-int-argument channel / group calls returning an int.
-#define INT_FUNC(NAME, CALL) \
+// One-int-argument channel / group calls returning an int. If SKIP(value),
+// the channel doesn't exist: return NONE (what SDL_mixer returns for a
+// channel past the end) without calling SDL_mixer.
+#define INT_FUNC(NAME, CALL, SKIP, NONE) \
     static PyObject * PySDL_##NAME(PyObject *self, PyObject *arg) { \
         int value; \
         if(!_int_arg(arg, &value)) return NULL; \
+        if(SKIP(value)) return PyLong_FromLong(NONE); \
         int result; \
         UNLOCKED(result = CALL(value)); \
         return PyLong_FromLong(result); \
     }
 
-INT_FUNC(Mix_Playing,         Mix_Playing)
-INT_FUNC(Mix_Paused,          Mix_Paused)
-INT_FUNC(Mix_FadingChannel,   Mix_FadingChannel)
-INT_FUNC(Mix_ReserveChannels, Mix_ReserveChannels)
-INT_FUNC(Mix_GroupAvailable,  Mix_GroupAvailable)
-INT_FUNC(Mix_GroupCount,      Mix_GroupCount)
-INT_FUNC(Mix_GroupOldest,     Mix_GroupOldest)
-INT_FUNC(Mix_GroupNewer,      Mix_GroupNewer)
-INT_FUNC(Mix_HaltGroup,       Mix_HaltGroup)
+#define NEVER(value) 0
+
+INT_FUNC(Mix_Playing,         Mix_Playing,        _no_channel,         0)
+INT_FUNC(Mix_Paused,          Mix_Paused,         _no_channel_paused,  0)
+INT_FUNC(Mix_FadingChannel,   Mix_FadingChannel,  _no_channel,         MIX_NO_FADING)
+INT_FUNC(Mix_ReserveChannels, _reserve_channels,  NEVER,               0)
+INT_FUNC(Mix_GroupAvailable,  Mix_GroupAvailable, _no_channels,        -1)
+INT_FUNC(Mix_GroupCount,      Mix_GroupCount,     _no_channels,        0)
+INT_FUNC(Mix_GroupOldest,     Mix_GroupOldest,    _no_channels,        -1)
+INT_FUNC(Mix_GroupNewer,      Mix_GroupNewer,     _no_channels,        -1)
+INT_FUNC(Mix_HaltGroup,       Mix_HaltGroup,      _no_channels,        0)
 
 #define VOID_FUNC(NAME, CALL) \
     static PyObject * PySDL_##NAME(PyObject *self, PyObject *arg) { \
         int value; \
         if(!_int_arg(arg, &value)) return NULL; \
+        if(_no_channel(value)) Py_RETURN_NONE; \
         UNLOCKED(CALL(value)); \
         Py_RETURN_NONE; \
     }
@@ -903,35 +1017,50 @@ VOID_FUNC(Mix_HaltChannel, Mix_HaltChannel)
 VOID_FUNC(Mix_Pause,       Mix_Pause)
 VOID_FUNC(Mix_Resume,      Mix_Resume)
 
-// Two-int-argument calls returning an int.
-#define INT2_FUNC(NAME, CALL) \
+// Two-int-argument calls returning an int; SKIP / NONE as for INT_FUNC.
+#define INT2_FUNC(NAME, CALL, SKIP) \
     static PyObject * PySDL_##NAME(PyObject *self, PyObject *args) { \
         int a, b; \
         if(!PyArg_ParseTuple(args, "ii", &a, &b)) return NULL; \
+        if(SKIP(a)) return PyLong_FromLong(0); \
         int result; \
         UNLOCKED(result = CALL(a, b)); \
         return PyLong_FromLong(result); \
     }
 
-INT2_FUNC(Mix_ExpireChannel,  Mix_ExpireChannel)   // (channel, ticks)
-INT2_FUNC(Mix_FadeOutChannel, Mix_FadeOutChannel)  // (channel, ms)
-INT2_FUNC(Mix_FadeOutGroup,   Mix_FadeOutGroup)    // (tag, ms)
+INT2_FUNC(Mix_ExpireChannel,  Mix_ExpireChannel,  _no_channel)   // (channel, ticks)
+INT2_FUNC(Mix_FadeOutChannel, Mix_FadeOutChannel, _no_channel)   // (channel, ms)
+INT2_FUNC(Mix_FadeOutGroup,   Mix_FadeOutGroup,   _no_channels)  // (tag, ms)
 
 static PyObject * PySDL_Mix_GroupChannel(PyObject *self, PyObject *args) {
     int which, tag;
     if(!PyArg_ParseTuple(args, "ii", &which, &tag)) {
         return NULL;
     }
+    if(-1 == which || _no_channel(which)) {
+        Py_RETURN_FALSE;
+    }
     int ok;
     UNLOCKED(ok = Mix_GroupChannel(which, tag));
     return PyBool_FromLong(ok);
 }
 
-// -> the number of channels tagged
+// -> the number of channels tagged. The range is clipped to the channels that
+// exist: SDL_mixer tags one past the end, and loops over the whole range.
 static PyObject * PySDL_Mix_GroupChannels(PyObject *self, PyObject *args) {
     int from, to, tag;
     if(!PyArg_ParseTuple(args, "iii", &from, &to, &tag)) {
         return NULL;
+    }
+    int last = _num_channels() - 1;
+    if(from < 0) {
+        from = 0;
+    }
+    if(to > last) {
+        to = last;
+    }
+    if(from > to) {
+        return PyLong_FromLong(0);
     }
     int count;
     UNLOCKED(count = Mix_GroupChannels(from, to, tag));
@@ -951,7 +1080,7 @@ static PyObject * _effect_result(int ok) {
 
 static PyObject * PySDL_Mix_SetPanning(PyObject *self, PyObject *args) {
     int channel, left, right;
-    if(!PyArg_ParseTuple(args, "iii", &channel, &left, &right)) {
+    if(!PyArg_ParseTuple(args, "iii", &channel, &left, &right) || !_position_channel(channel)) {
         return NULL;
     }
     int ok;
@@ -963,7 +1092,7 @@ static PyObject * PySDL_Mix_SetPanning(PyObject *self, PyObject *args) {
 // distance 0 (near) .. 255 (far).
 static PyObject * PySDL_Mix_SetPosition(PyObject *self, PyObject *args) {
     int channel, angle, distance;
-    if(!PyArg_ParseTuple(args, "iii", &channel, &angle, &distance)) {
+    if(!PyArg_ParseTuple(args, "iii", &channel, &angle, &distance) || !_position_channel(channel)) {
         return NULL;
     }
     int ok;
@@ -973,7 +1102,7 @@ static PyObject * PySDL_Mix_SetPosition(PyObject *self, PyObject *args) {
 
 static PyObject * PySDL_Mix_SetDistance(PyObject *self, PyObject *args) {
     int channel, distance;
-    if(!PyArg_ParseTuple(args, "ii", &channel, &distance)) {
+    if(!PyArg_ParseTuple(args, "ii", &channel, &distance) || !_position_channel(channel)) {
         return NULL;
     }
     int ok;
@@ -983,7 +1112,7 @@ static PyObject * PySDL_Mix_SetDistance(PyObject *self, PyObject *args) {
 
 static PyObject * PySDL_Mix_SetReverseStereo(PyObject *self, PyObject *args) {
     int channel, flip;
-    if(!PyArg_ParseTuple(args, "ip", &channel, &flip)) {
+    if(!PyArg_ParseTuple(args, "ip", &channel, &flip) || !_position_channel(channel)) {
         return NULL;
     }
     int ok;
@@ -1332,6 +1461,9 @@ static PyObject * PySDL_Mix_RegisterEffect(PyObject *self, PyObject *args, PyObj
         PyErr_SetString(PyExc_TypeError, "effect (and done, if given) must be callable");
         return NULL;
     }
+    if(!_effect_channel(channel)) {  // before _effects gets an entry for it
+        return NULL;
+    }
     PyObject *list = _effect_list(channel, 1);
     if(NULL == list) {
         return NULL;
@@ -1370,7 +1502,8 @@ static PyObject * PySDL_Mix_UnregisterEffect(PyObject *self, PyObject *args) {
         }
         Py_INCREF(entry);
         PySequence_DelItem(list, idx);
-        if(0 == PyList_GET_SIZE(list)) {
+        // (A channel that no longer exists already lost its SDL_mixer effects.)
+        if(0 == PyList_GET_SIZE(list) && (MIX_CHANNEL_POST == channel || (channel >= 0 && channel < _num_channels()))) {
             int ok;
             UNLOCKED(ok = Mix_UnregisterEffect(channel, _c_effect));  // its done sees an empty list
             (void)ok;
@@ -1392,7 +1525,7 @@ static PyObject * PySDL_Mix_UnregisterEffect(PyObject *self, PyObject *args) {
 // positional ones (panning, position, distance, reverse stereo).
 static PyObject * PySDL_Mix_UnregisterAllEffects(PyObject *self, PyObject *arg) {
     int channel;
-    if(!_int_arg(arg, &channel)) {
+    if(!_int_arg(arg, &channel) || !_effect_channel(channel)) {
         return NULL;
     }
     int ok;
@@ -1451,13 +1584,15 @@ PyMethodDef pysdl_mixer_methods[] = {
       "Set the number of mixing channels; return how many there are now.\n"
       "\n"
       "-1 only queries. Shrinking halts the channels removed, and the\n"
-      "binding drops its references to their chunks." },
+      "binding drops its references to their chunks. With audio closed\n"
+      "there are no channels: a query returns 0 and setting a count raises\n"
+      "SDL2.error (Mix_OpenAudio() starts with 8 channels)." },
     { "Mix_ReserveChannels",    PySDL_Mix_ReserveChannels,    METH_O,
       "Mix_ReserveChannels($module, num, /)\n--\n\n"
       "Reserve channels 0 to num - 1; return how many were reserved.\n"
       "\n"
-      "Playing on channel -1 never picks a reserved channel. 0 reserves\n"
-      "none." },
+      "Playing on channel -1 never picks a reserved channel. 0 (or a\n"
+      "negative num) reserves none; num is capped at the channel count." },
     { "Mix_QuickLoad_RAW",      PySDL_Mix_QuickLoad_RAW,      METH_O,
       "Mix_QuickLoad_RAW($module, data, /)\n--\n\n"
       "Return a Chunk that plays data in place, without copying it.\n"
@@ -1522,39 +1657,46 @@ PyMethodDef pysdl_mixer_methods[] = {
       "stops what it was playing. loops is the number of extra repeats (-1:\n"
       "loop forever) and ticks caps the play time in milliseconds (-1: no\n"
       "limit). The binding holds a reference to chunk until the channel is\n"
-      "reused or audio is fully closed." },
+      "reused or audio is fully closed. Raises SDL2.error if channel does\n"
+      "not exist, no channel is free, or audio is not open." },
     { "Mix_FadeInChannel",      (PyCFunction)PySDL_Mix_FadeInChannel, METH_VARARGS | METH_KEYWORDS,
       "Mix_FadeInChannel($module, channel, chunk, loops, ms, ticks=-1)\n--\n\n"
       "Play chunk on channel, fading in over ms milliseconds.\n"
       "\n"
       "Return the channel used. channel, loops and ticks work as in\n"
-      "Mix_PlayChannel(), and chunk is kept alive the same way." },
+      "Mix_PlayChannel(), and chunk is kept alive (and errors raised) the\n"
+      "same way." },
     { "Mix_GetChunk",           PySDL_Mix_GetChunk,           METH_O,
       "Mix_GetChunk($module, channel, /)\n--\n\n"
-      "Return the Chunk playing (or last played) on channel, or None." },
+      "Return the Chunk playing (or last played) on channel, or None.\n"
+      "\n"
+      "None also for a channel that does not exist." },
     { "Mix_Volume",             PySDL_Mix_Volume,             METH_VARARGS,
       "Mix_Volume($module, channel, volume=-1, /)\n--\n\n"
       "Set a channel's volume and return its previous volume.\n"
       "\n"
       "volume runs from 0 to SDL2.MIX_MAX_VOLUME; -1 only queries. Channel\n"
-      "-1 sets every channel and returns their average previous volume." },
+      "-1 sets every channel and returns their average previous volume. A\n"
+      "channel that does not exist (any, while audio is closed) is ignored\n"
+      "and 0 returned." },
     { "Mix_HaltChannel",        PySDL_Mix_HaltChannel,        METH_O,
       "Mix_HaltChannel($module, channel, /)\n--\n\n"
       "Stop channel now; -1 stops every channel.\n"
       "\n"
       "A Mix_ChannelFinished() callback runs on this thread before this\n"
-      "returns." },
+      "returns. A channel that does not exist is ignored." },
     { "Mix_ExpireChannel",      PySDL_Mix_ExpireChannel,      METH_VARARGS,
       "Mix_ExpireChannel($module, channel, ticks, /)\n--\n\n"
       "Stop channel after ticks milliseconds; return how many changed.\n"
       "\n"
-      "ticks <= 0 cancels a pending expiry. Channel -1 sets every channel." },
+      "ticks <= 0 cancels a pending expiry. Channel -1 sets every channel;\n"
+      "one that does not exist is ignored (0 is returned)." },
     { "Mix_FadeOutChannel",     PySDL_Mix_FadeOutChannel,     METH_VARARGS,
       "Mix_FadeOutChannel($module, channel, ms, /)\n--\n\n"
       "Fade channel out over ms milliseconds, then stop it.\n"
       "\n"
       "Return how many channels started fading. Channel -1 fades every\n"
-      "channel." },
+      "channel; one that does not exist is ignored (0 is returned)." },
     { "Mix_FadingChannel",      PySDL_Mix_FadingChannel,      METH_O,
       "Mix_FadingChannel($module, channel, /)\n--\n\n"
       "Return the channel's fade state, an SDL2.MIX_* fading constant.\n"
@@ -1563,18 +1705,24 @@ PyMethodDef pysdl_mixer_methods[] = {
       "exist), SDL2.MIX_FADING_OUT or SDL2.MIX_FADING_IN." },
     { "Mix_Pause",              PySDL_Mix_Pause,              METH_O,
       "Mix_Pause($module, channel, /)\n--\n\n"
-      "Pause channel; -1 pauses every channel." },
+      "Pause channel; -1 pauses every channel.\n"
+      "\n"
+      "A channel that does not exist is ignored." },
     { "Mix_Resume",             PySDL_Mix_Resume,             METH_O,
       "Mix_Resume($module, channel, /)\n--\n\n"
-      "Resume a paused channel; -1 resumes every channel." },
+      "Resume a paused channel; -1 resumes every channel.\n"
+      "\n"
+      "A channel that does not exist is ignored." },
     { "Mix_Paused",             PySDL_Mix_Paused,             METH_O,
       "Mix_Paused($module, channel, /)\n--\n\n"
-      "Return 1 if channel is paused, else 0; -1 counts paused channels." },
+      "Return 1 if channel is paused, else 0; -1 counts paused channels.\n"
+      "\n"
+      "Any negative channel counts them too; one past the last returns 0." },
     { "Mix_Playing",            PySDL_Mix_Playing,            METH_O,
       "Mix_Playing($module, channel, /)\n--\n\n"
       "Return 1 if channel is playing, else 0; -1 counts playing channels.\n"
       "\n"
-      "A paused channel counts as playing." },
+      "A paused channel counts as playing; one that does not exist returns 0." },
 
     { "Mix_GroupChannel",       PySDL_Mix_GroupChannel,       METH_VARARGS,
       "Mix_GroupChannel($module, channel, tag, /)\n--\n\n"
@@ -1586,12 +1734,14 @@ PyMethodDef pysdl_mixer_methods[] = {
       "Mix_GroupChannels($module, first, last, tag, /)\n--\n\n"
       "Put channels first to last (inclusive) in group tag.\n"
       "\n"
-      "Return how many channels were tagged." },
+      "Return how many channels were tagged: the range is clipped to the\n"
+      "channels that exist." },
     { "Mix_GroupAvailable",     PySDL_Mix_GroupAvailable,     METH_O,
       "Mix_GroupAvailable($module, tag, /)\n--\n\n"
       "Return the first channel in group tag that is not playing, or -1.\n"
       "\n"
-      "Tag -1 searches every channel." },
+      "Tag -1 searches every channel. Like every group call, it sees no\n"
+      "channels while audio is closed." },
     { "Mix_GroupCount",         PySDL_Mix_GroupCount,         METH_O,
       "Mix_GroupCount($module, tag, /)\n--\n\n"
       "Return the number of channels in group tag; -1 counts them all." },
@@ -1622,7 +1772,8 @@ PyMethodDef pysdl_mixer_methods[] = {
       "\n"
       "Values are taken modulo 256; 255, 255 removes the effect. Channel\n"
       "SDL2.MIX_CHANNEL_POST pans the final mix. Like every effect, it is\n"
-      "dropped when the channel stops." },
+      "dropped when the channel stops. Raises SDL2.error for any other\n"
+      "channel that does not exist, or if audio is not open." },
     { "Mix_SetPosition",        PySDL_Mix_SetPosition,        METH_VARARGS,
       "Mix_SetPosition($module, channel, angle, distance, /)\n--\n\n"
       "Place channel's sound around the listener.\n"
@@ -1630,21 +1781,23 @@ PyMethodDef pysdl_mixer_methods[] = {
       "angle is in degrees, clockwise from 0 (straight ahead); distance\n"
       "runs from 0 (at the listener) to 255 (far). 0, 0 removes the effect.\n"
       "Channel SDL2.MIX_CHANNEL_POST positions the final mix. Like every\n"
-      "effect, it is dropped when the channel stops." },
+      "effect, it is dropped when the channel stops. Channel and audio are\n"
+      "checked as in Mix_SetPanning()." },
     { "Mix_SetDistance",        PySDL_Mix_SetDistance,        METH_VARARGS,
       "Mix_SetDistance($module, channel, distance, /)\n--\n\n"
       "Attenuate channel as if at distance, 0 (near) to 255 (far).\n"
       "\n"
       "0 removes the effect. Channel SDL2.MIX_CHANNEL_POST applies it to\n"
       "the final mix. Like every effect, it is dropped when the channel\n"
-      "stops." },
+      "stops. Channel and audio are checked as in Mix_SetPanning()." },
     { "Mix_SetReverseStereo",   PySDL_Mix_SetReverseStereo,   METH_VARARGS,
       "Mix_SetReverseStereo($module, channel, flip, /)\n--\n\n"
       "Swap channel's left and right outputs if flip is true.\n"
       "\n"
       "A false flip removes the effect. Channel SDL2.MIX_CHANNEL_POST\n"
       "applies it to the final mix. Like every effect, it is dropped when\n"
-      "the channel stops." },
+      "the channel stops. Channel and audio are checked as in\n"
+      "Mix_SetPanning()." },
     { "Mix_RegisterEffect",     (PyCFunction)PySDL_Mix_RegisterEffect, METH_VARARGS | METH_KEYWORDS,
       "Mix_RegisterEffect($module, channel, effect, done=None)\n--\n\n"
       "Run effect(channel, data) on every buffer that channel mixes.\n"
@@ -1660,7 +1813,8 @@ PyMethodDef pysdl_mixer_methods[] = {
       "removes all of a channel's effects when it stops; done then runs on\n"
       "the audio thread, or on the thread that stopped the channel.\n"
       "Mix_UnregisterEffect() and Mix_UnregisterAllEffects() run it on the\n"
-      "calling thread." },
+      "calling thread. Raises SDL2.error if channel is neither\n"
+      "SDL2.MIX_CHANNEL_POST nor an existing channel." },
     { "Mix_UnregisterEffect",   PySDL_Mix_UnregisterEffect,   METH_VARARGS,
       "Mix_UnregisterEffect($module, channel, effect, /)\n--\n\n"
       "Remove the first registration of effect (by identity) from channel.\n"
@@ -1673,7 +1827,8 @@ PyMethodDef pysdl_mixer_methods[] = {
       "\n"
       "That covers Mix_RegisterEffect() effects, whose done callbacks run\n"
       "before this returns, and the panning, position, distance and\n"
-      "reverse-stereo effects." },
+      "reverse-stereo effects. Raises SDL2.error if channel is neither\n"
+      "SDL2.MIX_CHANNEL_POST nor an existing channel." },
 
     { "Mix_VolumeMusic",        PySDL_Mix_VolumeMusic,        METH_VARARGS,
       "Mix_VolumeMusic($module, volume=-1, /)\n--\n\n"

@@ -210,3 +210,118 @@ def test_render_geometry_raw_validation(sdl, renderer):
         renderer.RenderGeometryRaw(None, TRIANGLE, RED * 3, indices=bytes([0, 1, 9]), index_size=1)
     with pytest.raises(TypeError):
         renderer.RenderGeometryRaw('nope', TRIANGLE, RED * 3)
+
+
+# --- software renderers keep their surface; read-pixels bounds -------------
+
+def test_software_renderer_keeps_surface_alive(sdl):
+    import gc
+    import sys
+    surface = sdl.CreateRGBSurfaceWithFormat((8, 8), sdl.PIXELFORMAT_RGBA32)
+    refs = sys.getrefcount(surface)
+    renderer = sdl.CreateSoftwareRenderer(surface)
+    assert sys.getrefcount(surface) == refs + 1
+    del renderer
+    gc.collect()
+    assert sys.getrefcount(surface) == refs
+
+    renderer = sdl.CreateSoftwareRenderer(sdl.CreateRGBSurfaceWithFormat((8, 8), sdl.PIXELFORMAT_RGBA32))
+    gc.collect()
+    junk = [bytearray(8 * 8 * 4) for _ in range(64)]  # reuse any freed memory
+    renderer.SetRenderDrawColor(1, 2, 3, 255)
+    renderer.Clear()
+    assert renderer.RenderReadPixels(None, sdl.PIXELFORMAT_RGBA32) == bytes([1, 2, 3, 255]) * 64
+    del junk
+
+
+def test_software_renderer_destroyed_with_window_surface(sdl):
+    import gc
+    window = sdl.Window('sw-into-window', (16, 16))
+    renderer = sdl.CreateSoftwareRenderer(window.GetWindowSurface())
+    textures = [sdl.Texture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STATIC, (2, 2))
+                for _ in range(3)]
+    renderer.Clear()
+    del window  # SDL frees the window surface with the window
+    gc.collect()
+    with pytest.raises(sdl.error):
+        renderer.Clear()
+    for texture in textures:
+        with pytest.raises(sdl.error):
+            texture.Query()
+    del renderer, textures
+    gc.collect()
+
+
+def test_software_renderer_destroyed_with_locked_surface(sdl):
+    import gc
+    if not hasattr(sdl.Texture, 'LockToSurface'):
+        pytest.skip('needs SDL >= 2.0.12')
+    outer = sdl.CreateSoftwareRenderer(sdl.CreateRGBSurface((8, 8)))
+    locked = sdl.Texture(outer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STREAMING, (8, 8))
+    others = [sdl.Texture(outer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STATIC, (2, 2))
+              for _ in range(4)]
+    inner = sdl.CreateSoftwareRenderer(locked.LockToSurface())
+    inner_textures = [sdl.Texture(inner, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STATIC, (2, 2))
+                      for _ in range(4)]
+    inner.Clear()
+    # Destroying outer frees `locked`, whose surface inner draws into: inner
+    # goes too, from inside outer's own texture invalidation.
+    del outer
+    gc.collect()
+    for texture in [locked] + others + inner_textures:
+        with pytest.raises(sdl.error):
+            texture.Query()
+    with pytest.raises(sdl.error):
+        inner.Clear()
+
+    outer = sdl.CreateSoftwareRenderer(sdl.CreateRGBSurface((8, 8)))
+    locked = sdl.Texture(outer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STREAMING, (8, 8))
+    inner = sdl.CreateSoftwareRenderer(locked.LockToSurface())
+    locked.Unlock()  # SDL frees the locked surface
+    with pytest.raises(sdl.error):
+        inner.Clear()
+    outer.Clear()  # untouched
+
+
+def test_read_pixels_rejects_bad_rect_and_format(sdl, renderer):
+    for rect in [(1, 1), (0, 0, -1, 2), (0, 0, 2, -1)]:
+        with pytest.raises(ValueError):
+            renderer.RenderReadPixels(rect)
+    for fmt in (0, sdl.PIXELFORMAT_IYUV, sdl.PIXELFORMAT_NV12, sdl.PIXELFORMAT_INDEX1MSB):
+        with pytest.raises(ValueError):
+            renderer.RenderReadPixels((0, 0, 2, 2), fmt)
+    assert renderer.RenderReadPixels((0, 0, 0, 2)) == b''
+
+
+def _lit(data):
+    '''Number of ARGB8888 pixels that aren't all zero bytes.'''
+    return sum(1 for i in range(0, len(data), 4) if data[i:i + 4] != b'\0\0\0\0')
+
+
+def test_read_pixels_outside_viewport_is_zero(sdl, renderer):
+    renderer.SetRenderDrawColor(50, 60, 70, 255)
+    renderer.Clear()  # fills the whole target, viewport or not
+    renderer.RenderSetViewport((2, 2, 4, 4))
+    try:
+        # SDL reads only the 4x4 inside the viewport (SDL3 counts rect from
+        # the viewport and places it at the start, so count, don't locate).
+        data = renderer.RenderReadPixels((0, 0, 8, 8))
+        assert len(data) == 8 * 8 * 4 and _lit(data) == 16
+        whole = renderer.RenderReadPixels()
+        assert len(whole) == 64 * 48 * 4 and _lit(whole) == 16
+
+        renderer.RenderSetViewport((0, 0, 1000, 1000))  # larger than the output
+        assert len(renderer.RenderReadPixels()) == 64 * 48 * 4
+    finally:
+        renderer.RenderSetViewport(None)
+
+
+def test_invalidated_renderer_rects_are_zero(sdl):
+    import gc
+    window = sdl.Window('renderer-rects', (16, 16))
+    renderer = window.CreateRenderer()
+    borrowed = window.GetRenderer()
+    del renderer
+    gc.collect()
+    assert borrowed.RenderGetViewport() == (0, 0, 0, 0)
+    assert borrowed.RenderGetClipRect() == (0, 0, 0, 0)

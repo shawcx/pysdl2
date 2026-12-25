@@ -89,9 +89,17 @@ static PyObject * PySDL_IntersectRectAndLine(PyObject *self, PyObject *args) {
     PyObject *rect_py, *line_py;
     SDL_Rect rect;
     int x1, y1, x2, y2;
-    if(!PyArg_ParseTuple(args, "OO", &rect_py, &line_py)
-        || !PyToRect(rect_py, &rect)
-        || !PyArg_ParseTuple(line_py, "iiii", &x1, &y1, &x2, &y2)) {
+    if(!PyArg_ParseTuple(args, "OO", &rect_py, &line_py) || !PyToRect(rect_py, &rect)) {
+        return NULL;
+    }
+    // PyArg_ParseTuple needs a real tuple (a list would raise SystemError).
+    PyObject *line = PySequence_Tuple(line_py);
+    if(NULL == line) {
+        return NULL;
+    }
+    int ok = PyArg_ParseTuple(line, "iiii", &x1, &y1, &x2, &y2);
+    Py_DECREF(line);
+    if(!ok) {
         return NULL;
     }
     if(SDL_FALSE == SDL_IntersectRectAndLine(&rect, &x1, &y1, &x2, &y2)) {
@@ -293,7 +301,7 @@ PyMethodDef pysdl_rect_methods[] = {
       "IntersectRectAndLine($module, rect, line, /)\n--\n\n"
       "Clip a line to rect and return it as (x1, y1, x2, y2), or None.\n"
       "\n"
-      "line must be a tuple (x1, y1, x2, y2) of ints. None means the line\n"
+      "line is any sequence (x1, y1, x2, y2) of ints. None means the line\n"
       "misses rect." },
     { "PointInRect",          PySDL_PointInRect,          METH_VARARGS,
       "PointInRect($module, point, rect, /)\n--\n\n"

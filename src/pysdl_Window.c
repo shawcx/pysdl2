@@ -93,7 +93,9 @@ static PyMethodDef PySDL_Window_methods[] = {
       "Return the window's numeric id, as used in window events." },
     { "GetWindowTitle",      (PyCFunction)PySDL_Window_GetWindowTitle,      METH_NOARGS,
       "GetWindowTitle($self, /)\n--\n\n"
-      "Return the window title as a str." },
+      "Return the window title as a str.\n"
+      "\n"
+      "Raises SDL2.error for an invalidated window." },
     { "GetWindowPosition",   (PyCFunction)PySDL_Window_GetWindowPosition,   METH_NOARGS,
       "GetWindowPosition($self, /)\n--\n\n"
       "Return the window position as (x, y)." },
@@ -116,7 +118,7 @@ static PyMethodDef PySDL_Window_methods[] = {
       "SDL2.WINDOW_FULLSCREEN_DESKTOP, or 0 for windowed." },
     { "SetWindowIcon",       (PyCFunction)PySDL_Window_SetWindowIcon,       METH_O,
       "SetWindowIcon($self, icon, /)\n--\n\n"
-      "Set the window icon from a Surface." },
+      "Set the window icon from a Surface (TypeError for anything else)." },
     { "SetWindowTitle",      (PyCFunction)PySDL_Window_SetWindowTitle,      METH_O,
       "SetWindowTitle($self, title, /)\n--\n\n"
       "Set the window title (a str)." },
@@ -131,10 +133,7 @@ static PyMethodDef PySDL_Window_methods[] = {
       "Resize the window to size (w, h) in screen coordinates." },
     { "SetWindowResizable",  (PyCFunction)PySDL_Window_SetWindowResizable,  METH_O,
       "SetWindowResizable($self, resizable, /)\n--\n\n"
-      "Let the user resize the window if resizable is True.\n"
-      "\n"
-      "Only True itself enables resizing; any other value, 1 included,\n"
-      "disables it." },
+      "Let the user resize the window (true) or not (false)." },
     { "SetWindowBrightness", (PyCFunction)PySDL_Window_SetWindowBrightness, METH_O,
       "SetWindowBrightness($self, brightness, /)\n--\n\n"
       "Set the brightness (gamma) of the window's display; 1.0 is normal.\n"
@@ -180,7 +179,8 @@ static PyMethodDef PySDL_Window_methods[] = {
       "\n"
       "The window must have been created with SDL2.WINDOW_OPENGL. The\n"
       "context is kept on this Window, not returned; GL_DeleteContext() or\n"
-      "dropping the Window deletes it." },
+      "dropping the Window deletes it. Calling this again replaces (and\n"
+      "deletes) the previous context; if it fails, the previous one stays." },
     { "GL_DeleteContext",    (PyCFunction)PySDL_Window_GL_DeleteContext,    METH_NOARGS,
       "GL_DeleteContext($self, /)\n--\n\n"
       "Delete the window's OpenGL context, if it has one." },
@@ -577,17 +577,25 @@ static PyObject * PySDL_Window_GetWindowID(PySDL_Window *self, PyObject *ign) {
 }
 
 static PyObject * PySDL_Window_GetWindowTitle(PySDL_Window *self, PyObject *ign) {
-    return PyUnicode_FromString(SDL_GetWindowTitle(self->window));
+    // Checked here: SDL2 returns NULL for an invalid window, SDL3 (under
+    // sdl2-compat) returns "".
+    const char *title = self->window ? SDL_GetWindowTitle(self->window) : NULL;
+    if(NULL == title) {
+        PyErr_SetString(pysdl_Error, "Invalid window");
+        return NULL;
+    }
+    return PyUnicode_FromString(title);
 }
 
+// SDL leaves the out-parameters untouched for an invalid window: start at 0.
 static PyObject * PySDL_Window_GetWindowPosition(PySDL_Window *self, PyObject *ign) {
-    int x, y;
+    int x = 0, y = 0;
     SDL_GetWindowPosition(self->window, &x, &y);
     return Py_BuildValue("(ii)", x, y);
 }
 
 static PyObject * PySDL_Window_GetWindowSize(PySDL_Window *self, PyObject *ign) {
-    int w, h;
+    int w = 0, h = 0;
     SDL_GetWindowSize(self->window, &w, &h);
     return Py_BuildValue("(ii)", w, h);
 }
@@ -644,13 +652,20 @@ static PyObject * PySDL_Window_SetWindowFullscreen(PySDL_Window *self, PyObject 
 }
 
 static PyObject * PySDL_Window_SetWindowIcon(PySDL_Window *self, PyObject *args) {
-    PySDL_Surface *pysdl_Surface = (PySDL_Surface *)args;
-    SDL_SetWindowIcon(self->window, pysdl_Surface->surface);
+    if(!PyObject_TypeCheck(args, &PySDL_Surface_Type)) {
+        PyErr_SetString(PyExc_TypeError, "expected an SDL2.Surface");
+        return NULL;
+    }
+    SDL_SetWindowIcon(self->window, ((PySDL_Surface *)args)->surface);
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Window_SetWindowTitle(PySDL_Window *self, PyObject *args) {
-    SDL_SetWindowTitle(self->window, PyUnicode_AsUTF8(args));
+    const char *title = PyUnicode_AsUTF8(args);
+    if(NULL == title) {
+        return NULL;
+    }
+    SDL_SetWindowTitle(self->window, title);
     Py_RETURN_NONE;
 }
 
@@ -677,12 +692,20 @@ static PyObject * PySDL_Window_SetWindowSize(PySDL_Window *self, PyObject *args)
 }
 
 static PyObject * PySDL_Window_SetWindowResizable(PySDL_Window *self, PyObject *args) {
-    SDL_SetWindowResizable(self->window, args == Py_True);
+    int on = PyObject_IsTrue(args);
+    if(-1 == on) {
+        return NULL;
+    }
+    SDL_SetWindowResizable(self->window, on ? SDL_TRUE : SDL_FALSE);
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Window_SetWindowBrightness(PySDL_Window *self, PyObject *args) {
-    SDL_SetWindowBrightness(self->window, PyFloat_AsDouble(args));
+    double brightness = PyFloat_AsDouble(args);
+    if(-1.0 == brightness && PyErr_Occurred()) {
+        return NULL;
+    }
+    SDL_SetWindowBrightness(self->window, (float)brightness);
     Py_RETURN_NONE;
 }
 
@@ -746,11 +769,17 @@ static PyObject * PySDL_Window_CreateRenderer(PySDL_Window *self, PyObject *args
 }
 
 static PyObject * PySDL_Window_GL_CreateContext(PySDL_Window *self, PyObject *ign) {
-    self->glContext = SDL_GL_CreateContext(self->window);
-    if(NULL == self->glContext) {
+    SDL_GLContext context = SDL_GL_CreateContext(self->window);
+    if(NULL == context) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
+    // Replace any context this wrapper already held. The new one is current
+    // now, so deleting the old one leaves the current context alone.
+    if(NULL != self->glContext) {
+        SDL_GL_DeleteContext(self->glContext);
+    }
+    self->glContext = context;
     Py_RETURN_NONE;
 }
 
@@ -777,7 +806,7 @@ static PyObject * PySDL_Window_GL_SwapWindow(PySDL_Window *self, PyObject *ign) 
 }
 
 static PyObject * PySDL_Window_GL_GetDrawableSize(PySDL_Window *self, PyObject *ign) {
-    int w, h;
+    int w = 0, h = 0;
     SDL_GL_GetDrawableSize(self->window, &w, &h);
     return Py_BuildValue("(ii)", w, h);
 }
@@ -975,6 +1004,9 @@ static PyObject * PySDL_Window_GetWindowGammaRamp(PySDL_Window *self, PyObject *
         return _wraise();
     }
     PyObject *result = PyTuple_New(3);
+    if(NULL == result) {
+        return NULL;
+    }
     Uint16 *channels[3] = {r, g, b};
     for(int c = 0; c < 3; ++c) {
         PyObject *list = PyList_New(256);
@@ -982,10 +1014,15 @@ static PyObject * PySDL_Window_GetWindowGammaRamp(PySDL_Window *self, PyObject *
             Py_DECREF(result);
             return NULL;
         }
-        for(int idx = 0; idx < 256; ++idx) {
-            PyList_SET_ITEM(list, idx, PyLong_FromLong(channels[c][idx]));
-        }
         PyTuple_SET_ITEM(result, c, list);
+        for(int idx = 0; idx < 256; ++idx) {
+            PyObject *value = PyLong_FromLong(channels[c][idx]);
+            if(NULL == value) {
+                Py_DECREF(result);
+                return NULL;
+            }
+            PyList_SET_ITEM(list, idx, value);
+        }
     }
     return result;
 }

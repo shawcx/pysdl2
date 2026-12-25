@@ -55,3 +55,27 @@ def test_module_pixel_format_helpers(sdl):
     bpp, r, g, b, a = sdl.PixelFormatEnumToMasks(sdl.PIXELFORMAT_RGBA8888)
     assert bpp == 32
     assert sdl.MasksToPixelFormatEnum(bpp, r, g, b, a) == sdl.PIXELFORMAT_RGBA8888
+
+
+def test_palette_set_colors_checks_range(sdl):
+    pal = sdl.Palette(4)
+    before = pal.GetColors()
+    for colors, first in [([(1, 1, 1)], -1), ([(1, 1, 1)], 4), ([(1, 1, 1)], 1 << 20),
+                          ([(1, 1, 1)] * 5, 0), ([(1, 1, 1)] * 2, 3)]:
+        with pytest.raises(ValueError):
+            pal.SetColors(colors, first=first)
+    assert pal.GetColors() == before  # nothing set, not even what would fit
+    pal.SetColors([(1, 1, 1)] * 2, first=2)
+    pal.SetColors([], first=4)
+
+
+def test_set_palette_rejects_empty_palette(sdl):
+    surface = sdl.CreateRGBSurfaceWithFormat((4, 4), sdl.PIXELFORMAT_INDEX8)
+    fmt = sdl.PixelFormat(sdl.PIXELFORMAT_INDEX8)
+    for empty in (sdl.Palette(), sdl.Palette(0)):
+        with pytest.raises(sdl.error):
+            surface.SetPalette(empty)  # would strip the surface's palette
+        with pytest.raises(sdl.error):
+            fmt.SetPalette(empty)
+    surface.FillRect(None, 1)  # still paletted
+    surface.Convert(sdl.PIXELFORMAT_RGBA32)

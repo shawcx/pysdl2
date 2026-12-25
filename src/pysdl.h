@@ -55,6 +55,7 @@ typedef struct {
     SDL_Renderer *renderer;
     PyObject *target;  // Texture currently set as render target, or NULL
     int shouldFree;    // 0 for a borrowed renderer (Window.GetRenderer)
+    PyObject *surface; // Surface a software renderer draws into (CreateSoftwareRenderer), or NULL
 } PySDL_Renderer;
 extern PyTypeObject PySDL_Renderer_Type;
 
@@ -72,6 +73,11 @@ typedef struct {
     SDL_Texture *texture;
     PyObject *locked;        // Surface from LockToSurface (emptied on Unlock), or NULL
     SDL_Renderer *renderer;  // the renderer that owns `texture` (see PySDL_TextureTrack)
+    Py_buffer lockbuf;       // pins the bytearray behind Lock()'s view; lockbuf.obj == NULL unless locked
+    Uint8 *lockpixels;       // SDL's locked memory, which Unlock copies lockbuf back into:
+    int lockpitch;           //   lockrows rows of lockrowlen bytes, lockpitch apart (in both)
+    int lockrows;
+    int lockrowlen;
 } PySDL_Texture;
 extern PyTypeObject PySDL_Texture_Type;
 
@@ -117,7 +123,8 @@ extern PyTypeObject PySDL_GameController_Type;
 // PyToGUID also accepts the raw 16 bytes; returns 0 with an exception set.
 PyObject * GUIDToPy(SDL_JoystickGUID guid);
 int        PyToGUID(PyObject *obj, SDL_JoystickGUID *guid);
-// Device index of the joystick with this instance id, or -1 if none.
+// Device index of the joystick with this instance id, or -1 if none. Takes
+// SDL's joystick lock: call it with the GIL released.
 int        PySDL_JoystickIndexForInstance(SDL_JoystickID id);
 
 typedef struct {
@@ -251,12 +258,29 @@ void PySDL_CheckVideoGone(void);      // PySDL_InvalidateWindows() if video is n
 // Cursor tracking (pysdl_Cursor.c): SDL frees every cursor when video shuts down.
 void PySDL_InvalidateCursors(void);
 
+// Device tracking for subsystem shutdown. When a subsystem stops, SDL closes
+// every audio device, joystick, game controller, haptic and sensor it opened
+// (and later reuses audio device ids), so wrappers must not touch them again.
+// Each PySDL_Check*Gone() invalidates its kind of wrapper if that subsystem is
+// no longer running; PySDL_CheckSubsystemsGone() (pysdl.c) runs them all, plus
+// PySDL_CheckVideoGone(), after Quit / QuitSubSystem.
+void PySDL_CheckAudioGone(void);            // pysdl_Audio.c
+void PySDL_InvalidateAudioStreams(void);    // pysdl_AudioStream.c, from PySDL_CheckAudioGone
+void PySDL_CheckJoysticksGone(void);        // pysdl_Joystick.c
+void PySDL_CheckGameControllersGone(void);  // pysdl_GameController.c
+void PySDL_CheckHapticsGone(void);          // pysdl_Haptic.c
+void PySDL_CheckSensorsGone(void);          // pysdl_Sensor.c
+void PySDL_CheckSubsystemsGone(void);       // pysdl.c
+
 // Texture / renderer tracking (pysdl_Renderer.c). SDL_DestroyRenderer frees
 // every texture of that renderer, so each Texture wrapper records its renderer
 // and is invalidated when the owning Renderer wrapper destroys it.
 int  PySDL_TextureTrack(PySDL_Texture *texture, SDL_Renderer *renderer);  // after creating ->texture
 void PySDL_TextureForget(PySDL_Texture *texture);                         // from Texture tp_dealloc
 void PySDL_TextureInvalidate(PySDL_Texture *texture);                     // pysdl_Texture.c
+// SDL has freed (or is about to free) the SDL_Surface behind `surface`: destroy
+// any software renderer drawing into it, before it can draw into freed memory.
+void PySDL_RendererSurfaceGone(PySDL_Surface *surface);                   // from PySDL_SurfaceDetach
 
 // A readable SDL_RWops over `src`: a str / os.PathLike is opened as a file,
 // anything else must support the buffer protocol and is read in place. `view`

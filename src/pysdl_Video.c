@@ -140,7 +140,14 @@ static PyObject * PySDL_ShowSimpleMessageBox(PyObject *self, PyObject *args, PyO
         window = ((PySDL_Window *)window_py)->window;
     }
 
-    if(0 > SDL_ShowSimpleMessageBox(flags, title, message, window)) {
+    // The box can stay open indefinitely: release the GIL. title / message
+    // point into str objects held by this call's own args / kwargs, and the
+    // window wrapper is held there too.
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+        rc = SDL_ShowSimpleMessageBox(flags, title, message, window);
+    Py_END_ALLOW_THREADS
+    if(0 > rc) {
         return _raise();
     }
     Py_RETURN_NONE;
@@ -154,25 +161,17 @@ static PyObject * PySDL_ShowMessageBox(PyObject *self, PyObject *arg) {
 
     SDL_MessageBoxData data;
     SDL_memset(&data, 0, sizeof(data));
+    data.flags = SDL_MESSAGEBOX_INFORMATION;
+    data.title = "";
+    data.message = "";
 
-    PyObject *v;
-    v = PyDict_GetItemString(arg, "flags");
-    data.flags = v ? (Uint32)PyLong_AsUnsignedLong(v) : SDL_MESSAGEBOX_INFORMATION;
-    v = PyDict_GetItemString(arg, "title");
-    data.title = v ? PyUnicode_AsUTF8(v) : "";
-    v = PyDict_GetItemString(arg, "message");
-    data.message = v ? PyUnicode_AsUTF8(v) : "";
-    if(PyErr_Occurred()) {
-        return NULL;
-    }
-
-    PyObject *window_py = PyDict_GetItemString(arg, "window");
-    if(window_py && window_py != Py_None) {
-        if(!PyObject_TypeCheck(window_py, &PySDL_Window_Type)) {
-            PyErr_SetString(PyExc_TypeError, "window must be an SDL2.Window or None");
+    PyObject *flags_py = PyDict_GetItemString(arg, "flags");
+    if(flags_py) {
+        unsigned long flags = PyLong_AsUnsignedLong(flags_py);
+        if((unsigned long)-1 == flags && PyErr_Occurred()) {
             return NULL;
         }
-        data.window = ((PySDL_Window *)window_py)->window;
+        data.flags = (Uint32)flags;
     }
 
     PyObject *buttons_py = PyDict_GetItemString(arg, "buttons");
@@ -180,41 +179,81 @@ static PyObject * PySDL_ShowMessageBox(PyObject *self, PyObject *arg) {
         PyErr_SetString(PyExc_KeyError, "message box needs a 'buttons' list of (id, text[, flags])");
         return NULL;
     }
+    // The GIL is released while the box is open, and another thread may change
+    // the dict or the buttons list meanwhile, so hold our own references to
+    // everything SDL reads: a tuple snapshot of the buttons (each an immutable
+    // tuple that keeps its text alive), the title / message strs and the
+    // window wrapper. Iterating `buttons` can run Python code that changes the
+    // dict, so the other items are looked up only after it.
     PyObject *fast = PySequence_Fast(buttons_py, "'buttons' must be a list");
     if(NULL == fast) {
         return NULL;
     }
-    Py_ssize_t nbuttons = PySequence_Fast_GET_SIZE(fast);
-    SDL_MessageBoxButtonData *buttons = PyMem_New(SDL_MessageBoxButtonData, nbuttons > 0 ? nbuttons : 1);
+    PyObject *buttons = PySequence_Tuple(fast);
+    Py_DECREF(fast);
     if(NULL == buttons) {
-        Py_DECREF(fast);
-        return PyErr_NoMemory();
+        return NULL;
+    }
+    PyObject *window_py = Py_XNewRef(PyDict_GetItemString(arg, "window"));
+    PyObject *title_py = Py_XNewRef(PyDict_GetItemString(arg, "title"));
+    PyObject *message_py = Py_XNewRef(PyDict_GetItemString(arg, "message"));
+    PyObject *result = NULL;
+    SDL_MessageBoxButtonData *button_data = NULL;
+
+    if(window_py && window_py != Py_None && !PyObject_TypeCheck(window_py, &PySDL_Window_Type)) {
+        PyErr_SetString(PyExc_TypeError, "window must be an SDL2.Window or None");
+        goto done;
+    }
+    if(title_py && NULL == (data.title = PyUnicode_AsUTF8(title_py))) {
+        goto done;
+    }
+    if(message_py && NULL == (data.message = PyUnicode_AsUTF8(message_py))) {
+        goto done;
+    }
+
+    Py_ssize_t nbuttons = PyTuple_GET_SIZE(buttons);
+    button_data = PyMem_New(SDL_MessageBoxButtonData, nbuttons > 0 ? nbuttons : 1);
+    if(NULL == button_data) {
+        PyErr_NoMemory();
+        goto done;
     }
     for(Py_ssize_t idx = 0; idx < nbuttons; ++idx) {
-        PyObject *b = PySequence_Fast_GET_ITEM(fast, idx);
+        PyObject *b = PyTuple_GET_ITEM(buttons, idx);
         int bid = 0;
         const char *text = "";
         unsigned int bflags = 0;
-        if(!PyArg_ParseTuple(b, "is|I", &bid, &text, &bflags)) {
-            PyMem_Free(buttons);
-            Py_DECREF(fast);
-            return NULL;
+        if(!PyTuple_Check(b)) {
+            PyErr_SetString(PyExc_TypeError, "each button must be an (id, text[, flags]) tuple");
+            goto done;
         }
-        buttons[idx].buttonid = bid;
-        buttons[idx].text = text;
-        buttons[idx].flags = bflags;
+        if(!PyArg_ParseTuple(b, "is|I", &bid, &text, &bflags)) {
+            goto done;
+        }
+        button_data[idx].buttonid = bid;
+        button_data[idx].text = text;
+        button_data[idx].flags = bflags;
     }
     data.numbuttons = (int)nbuttons;
-    data.buttons = buttons;
-
-    int result = -1;
-    int rc = SDL_ShowMessageBox(&data, &result);
-    PyMem_Free(buttons);
-    Py_DECREF(fast);
-    if(0 > rc) {
-        return _raise();
+    data.buttons = button_data;
+    // Read last: parsing the buttons can run Python code (__index__).
+    if(window_py && window_py != Py_None) {
+        data.window = ((PySDL_Window *)window_py)->window;
     }
-    return PyLong_FromLong(result);
+
+    int choice = -1;
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+        rc = SDL_ShowMessageBox(&data, &choice);
+    Py_END_ALLOW_THREADS
+    result = (0 > rc) ? _raise() : PyLong_FromLong(choice);
+
+done:
+    PyMem_Free(button_data);
+    Py_XDECREF(buttons);
+    Py_XDECREF(title_py);
+    Py_XDECREF(message_py);
+    Py_XDECREF(window_py);
+    return result;
 }
 
 //=========================================================
@@ -726,18 +765,18 @@ PyMethodDef pysdl_video_methods[] = {
       "\n"
       "flags is SDL2.MESSAGEBOX_ERROR, SDL2.MESSAGEBOX_WARNING or\n"
       "SDL2.MESSAGEBOX_INFORMATION; window is the parent Window or None.\n"
-      "The GIL stays held while the box is open." },
+      "The GIL is released while the box is open." },
     { "ShowMessageBox",           PySDL_ShowMessageBox,           METH_O,
       "ShowMessageBox($module, data, /)\n--\n\n"
       "Show a modal message box with custom buttons; return the id of the\n"
       "button chosen.\n"
       "\n"
       "data is a dict. 'buttons' (required, else KeyError) is a list of\n"
-      "(id, text[, flags]) tuples, flags SDL2.MESSAGEBOX_BUTTON_*. Optional:\n"
-      "'title' and 'message' (str), 'flags' (default\n"
-      "SDL2.MESSAGEBOX_INFORMATION), 'window' (parent Window or None).\n"
-      "Returns -1 if the box was closed without a button. Blocks with the\n"
-      "GIL held until it closes." },
+      "(id, text[, flags]) tuples (TypeError for anything else), flags\n"
+      "SDL2.MESSAGEBOX_BUTTON_*. Optional: 'title' and 'message' (str),\n"
+      "'flags' (default SDL2.MESSAGEBOX_INFORMATION), 'window' (parent\n"
+      "Window or None). Returns -1 if the box was closed without a button.\n"
+      "Blocks, with the GIL released, until it closes." },
 
     { "SetHint",                  PySDL_SetHint,                  METH_VARARGS,
       "SetHint($module, name, value, /)\n--\n\n"

@@ -214,3 +214,125 @@ def test_save_bmp_to_bytes(sdl, surface, tmp_path):
 def test_uninitialised_surface_getters_raise(sdl, surface):
     with pytest.raises(sdl.error):
         type(surface)().w
+
+
+def test_uninitialised_surface_methods_raise(sdl, surface, tmp_path):
+    empty = type(surface)()
+    calls = [
+        lambda: empty.LockSurface(),
+        lambda: empty.UnlockSurface(),
+        lambda: empty.SaveBMP(),
+        lambda: empty.SavePNG(),
+        lambda: empty.SaveJPG(),
+        lambda: empty.FillRect(None, 0),
+        lambda: empty.FillRects([(0, 0, 1, 1)], 0),
+        lambda: empty.MapRGB((0, 0, 0)),
+        lambda: empty.MapRGBA((0, 0, 0, 0)),
+        lambda: empty.GetPixelFormat(),
+        lambda: empty.SetColorKey(0),
+        lambda: empty.GetColorKey(),
+        lambda: empty.SetBlendMode(sdl.BLENDMODE_NONE),
+        lambda: empty.GetBlendMode(),
+        lambda: empty.SetColorMod(0, 0, 0),
+        lambda: empty.GetColorMod(),
+        lambda: empty.SetAlphaMod(0),
+        lambda: empty.GetAlphaMod(),
+        lambda: empty.SetClipRect(None),
+        lambda: empty.GetClipRect(),
+        lambda: empty.SetRLE(True),
+        lambda: empty.SetPalette(sdl.Palette(2)),
+        lambda: empty.Convert(sdl.PIXELFORMAT_RGBA32),
+        lambda: empty.Duplicate(),
+        lambda: empty.Blit(surface),
+        lambda: empty.BlitScaled(surface),
+        lambda: empty.SoftStretch(surface),
+        lambda: surface.Blit(empty),
+        lambda: surface.BlitScaled(empty),
+        lambda: surface.SoftStretch(empty),
+        lambda: empty.pixels,
+        lambda: setattr(empty, 'pixels', b''),
+        lambda: sdl.CreateSoftwareRenderer(empty),
+        lambda: sdl.CreateSoftwareRenderer(sdl.CreateRGBSurface((4, 4))).CreateTextureFromSurface(empty),
+    ]
+    for name in ('HasColorKey', 'HasRLE'):
+        if hasattr(empty, name):
+            calls.append(getattr(empty, name))
+    if hasattr(empty, 'SoftStretchLinear'):
+        calls.append(lambda: empty.SoftStretchLinear(surface))
+    for call in calls:
+        with pytest.raises(sdl.error):
+            call()
+    path = tmp_path / 'never.bmp'
+    with pytest.raises(sdl.error):
+        empty.SaveBMP(str(path))
+    assert not path.exists()  # raised before creating the file
+
+
+def test_reinit_keeps_the_surface(sdl, window):
+    surface = window.GetWindowSurface()
+    surface.__init__()  # used to drop the surface but leave it registered with the window
+    assert (surface.w, surface.h) == (64, 48)
+    del surface
+    assert window.GetWindowSurface().w == 64
+
+
+def test_pixels_cannot_be_deleted(surface):
+    with pytest.raises(AttributeError):
+        del surface.pixels
+
+
+def test_pixels_of_rle_surface(sdl):
+    # SDL keeps an RLE surface's pixels encoded (the plain ones freed) until it
+    # is locked; the pixels getter locks it.
+    src = sdl.CreateRGBSurfaceWithFormat((4, 4), sdl.PIXELFORMAT_RGBA32)
+    src.FillRect(None, (1, 2, 3, 255))
+    src.SetColorKey((0, 0, 0))
+    src.SetRLE(True)
+    sdl.CreateRGBSurfaceWithFormat((4, 4), sdl.PIXELFORMAT_RGBA32).Blit(src)  # encodes src
+    assert src.pixels == bytes([1, 2, 3, 255]) * 16
+    src.pixels = bytes([4, 5, 6, 255]) * 16
+    assert src.pixels == bytes([4, 5, 6, 255]) * 16
+
+
+def test_create_from_requires_writable_buffer(sdl):
+    with pytest.raises(TypeError):
+        sdl.CreateRGBSurfaceFrom(b'\0' * 64, (4, 4))
+    with pytest.raises(TypeError):
+        sdl.CreateRGBSurfaceWithFormatFrom(b'\0' * 64, (4, 4), sdl.PIXELFORMAT_RGBA32)
+    import array
+    surface = sdl.CreateRGBSurfaceWithFormatFrom(array.array('B', bytes(64)), (4, 4), sdl.PIXELFORMAT_RGBA32)
+    surface.FillRect(None, (1, 2, 3, 4))
+
+
+def test_create_from_checks_buffer_size(sdl):
+    fmt = sdl.PIXELFORMAT_RGBA32
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceFrom(bytearray(63), (4, 4))
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceWithFormatFrom(bytearray(63), (4, 4), fmt)
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceWithFormatFrom(bytearray(4 * 20 - 1), (4, 4), fmt, pitch=20)
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceWithFormatFrom(bytearray(64), (4, 4), fmt, pitch=8)  # shorter than a row
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceWithFormatFrom(bytearray(64), (-4, 4), fmt)
+    padded = sdl.CreateRGBSurfaceWithFormatFrom(bytearray(4 * 20), (4, 4), fmt, pitch=20)
+    assert padded.pitch == 20
+
+    # The default pitch is the packed row SDL needs: 2 bytes a pixel for 15-bit
+    # RGB555 (not 15 // 8), half a byte for 4-bit indexed.
+    rgb555 = sdl.CreateRGBSurfaceFrom(bytearray(2 * 4 * 2), (4, 2), 15, 0x7C00, 0x03E0, 0x001F, 0)
+    assert rgb555.pitch == 8
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceFrom(bytearray(2 * 4 * 2 - 1), (4, 2), 15, 0x7C00, 0x03E0, 0x001F, 0)
+    nibbles = sdl.CreateRGBSurfaceWithFormatFrom(bytearray(12), (12, 2), sdl.PIXELFORMAT_INDEX4MSB)
+    assert nibbles.pitch == 6
+    with pytest.raises(ValueError):
+        sdl.CreateRGBSurfaceWithFormatFrom(bytearray(11), (12, 2), sdl.PIXELFORMAT_INDEX4MSB)
+
+
+def test_create_from_rejects_yuv_and_unknown_formats(sdl):
+    with pytest.raises(sdl.error):
+        sdl.CreateRGBSurfaceWithFormatFrom(bytearray(64), (4, 4), sdl.PIXELFORMAT_IYUV)
+    with pytest.raises(sdl.error):
+        sdl.CreateRGBSurfaceFrom(bytearray(64), (4, 4), 24)  # RGBA masks at 24 bits

@@ -11,9 +11,9 @@ static PyMethodDef PySDL_Palette_methods[] = {
       "SetColors($self, colors, first=0)\n--\n\n"
       "Set palette entries first, first+1, ... from a list of colours.\n"
       "\n"
-      "Each colour is (r, g, b[, a]); alpha defaults to 255. first must be\n"
-      "in range(ncolors). Colours that run past the last entry are not\n"
-      "set, and the call then raises SDL2.error." },
+      "Each colour is (r, g, b[, a]); alpha defaults to 255. Raises\n"
+      "ValueError, setting nothing, if first is negative or the colours\n"
+      "would run past the last entry (first + len(colors) > ncolors)." },
     { "GetColors", (PyCFunction)PySDL_Palette_GetColors, METH_NOARGS,
       "GetColors($self, /)\n--\n\n"
       "Return every entry as a list of (r, g, b, a) tuples." },
@@ -105,7 +105,15 @@ static PyObject * PySDL_Palette_SetColors(PySDL_Palette *self, PyObject *args, P
         return NULL;
     }
 
+    // SDL checks neither bound: a negative first writes before the colour
+    // array, and one past the end makes it copy a negative (huge) count.
     Py_ssize_t n = PySequence_Fast_GET_SIZE(fast);
+    if(first < 0 || n > palette->ncolors - first) {
+        PyErr_Format(PyExc_ValueError, "%zd colors from entry %d don't fit a palette of %d",
+            n, first, palette->ncolors);
+        Py_DECREF(fast);
+        return NULL;
+    }
     SDL_Color *colors = PyMem_New(SDL_Color, n > 0 ? n : 1);
     if(NULL == colors) {
         Py_DECREF(fast);

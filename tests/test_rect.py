@@ -26,6 +26,10 @@ def test_enclose_points(sdl):
 def test_intersect_rect_and_line(sdl):
     assert sdl.IntersectRectAndLine((0, 0, 10, 10), (-5, 5, 20, 5)) == (0, 5, 9, 5)
     assert sdl.IntersectRectAndLine((0, 0, 10, 10), (-5, -5, -1, -1)) is None
+    # A list line used to raise SystemError (PyArg_ParseTuple on a non-tuple).
+    assert sdl.IntersectRectAndLine((0, 0, 10, 10), [-5, 5, 20, 5]) == (0, 5, 9, 5)
+    with pytest.raises(TypeError):
+        sdl.IntersectRectAndLine((0, 0, 10, 10), (1, 2, 3))
 
 
 def test_point_in_rect(sdl):

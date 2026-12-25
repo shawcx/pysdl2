@@ -12,7 +12,8 @@ static PyObject * PySDL_GetKeyName(PyObject *self, PyObject *arg) {
     if(-1 == key && PyErr_Occurred()) {
         return NULL;
     }
-    return PyUnicode_FromString(SDL_GetKeyName((SDL_Keycode)key));
+    const char *name = SDL_GetKeyName((SDL_Keycode)key);
+    return PyUnicode_FromString(name ? name : "");
 }
 
 static PyObject * PySDL_GetKeyFromName(PyObject *self, PyObject *arg) {
@@ -28,7 +29,8 @@ static PyObject * PySDL_GetScancodeName(PyObject *self, PyObject *arg) {
     if(-1 == scancode && PyErr_Occurred()) {
         return NULL;
     }
-    return PyUnicode_FromString(SDL_GetScancodeName((SDL_Scancode)scancode));
+    const char *name = SDL_GetScancodeName((SDL_Scancode)scancode);
+    return PyUnicode_FromString(name ? name : "");
 }
 
 static PyObject * PySDL_GetScancodeFromName(PyObject *self, PyObject *arg) {
@@ -300,19 +302,21 @@ static PyObject * PySDL_RecordGesture(PyObject *self, PyObject *arg) {
     return PyBool_FromLong(SDL_RecordGesture((SDL_TouchID)touchID));
 }
 
+// LoadDollarTemplates(touch_id, file): file is a path or the file's bytes.
 static PyObject * PySDL_LoadDollarTemplates(PyObject *self, PyObject *args) {
     long long touchID;
-    const char *path;
-    if(!PyArg_ParseTuple(args, "Ls", &touchID, &path)) {
+    PyObject *file;
+    if(!PyArg_ParseTuple(args, "LO", &touchID, &file)) {
         return NULL;
     }
-    SDL_RWops *rw = SDL_RWFromFile(path, "rb");
+    Py_buffer view;
+    SDL_RWops *rw = PySDL_RWFromObject(file, &view);
     if(NULL == rw) {
-        PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
     int rc = SDL_LoadDollarTemplates((SDL_TouchID)touchID, rw);
     SDL_RWclose(rw);
+    PyBuffer_Release(&view);
     if(0 > rc) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
@@ -320,40 +324,64 @@ static PyObject * PySDL_LoadDollarTemplates(PyObject *self, PyObject *args) {
     return PyLong_FromLong(rc);
 }
 
-static PyObject * PySDL_SaveDollarTemplate(PyObject *self, PyObject *args) {
-    long long gestureID;
-    const char *path;
-    if(!PyArg_ParseTuple(args, "Ls", &gestureID, &path)) {
+// Open a path (str, bytes or os.PathLike) for writing, or raise.
+static SDL_RWops * _open_for_writing(PyObject *path) {
+    PyObject *encoded = NULL;
+    if(!PyUnicode_FSConverter(path, &encoded)) {
         return NULL;
     }
-    SDL_RWops *rw = SDL_RWFromFile(path, "wb");
+    SDL_RWops *rw = SDL_RWFromFile(PyBytes_AS_STRING(encoded), "wb");
+    Py_DECREF(encoded);
     if(NULL == rw) {
         PyErr_SetString(pysdl_Error, SDL_GetError());
+    }
+    return rw;
+}
+
+// Close a file written by the Save functions. `failed` says whether saving
+// already failed; a buffered write error may only show up at close. Raises
+// (and returns 0) if either failed, with SDL's message or `fallback`.
+static int _close_written(SDL_RWops *rw, int failed, const char *fallback) {
+    if(0 > SDL_RWclose(rw)) {
+        failed = 1;
+    }
+    if(failed) {
+        const char *error = SDL_GetError();
+        PyErr_SetString(pysdl_Error, *error ? error : fallback);
+        return 0;
+    }
+    return 1;
+}
+
+static PyObject * PySDL_SaveDollarTemplate(PyObject *self, PyObject *args) {
+    long long gestureID;
+    PyObject *path;
+    if(!PyArg_ParseTuple(args, "LO", &gestureID, &path)) {
         return NULL;
     }
+    SDL_RWops *rw = _open_for_writing(path);
+    if(NULL == rw) {
+        return NULL;
+    }
+    // 1 when written; -1 for an unknown gesture id, 0 when the write failed.
+    SDL_ClearError();
     int rc = SDL_SaveDollarTemplate((SDL_GestureID)gestureID, rw);
-    SDL_RWclose(rw);
-    if(0 == rc) {
-        PyErr_SetString(pysdl_Error, SDL_GetError());
+    if(!_close_written(rw, rc <= 0, "could not write the gesture template")) {
         return NULL;
     }
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_SaveAllDollarTemplates(PyObject *self, PyObject *arg) {
-    const char *path = PyUnicode_AsUTF8(arg);
-    if(NULL == path) {
-        return NULL;
-    }
-    SDL_RWops *rw = SDL_RWFromFile(path, "wb");
+    SDL_RWops *rw = _open_for_writing(arg);
     if(NULL == rw) {
-        PyErr_SetString(pysdl_Error, SDL_GetError());
         return NULL;
     }
+    // SDL returns how many templates it wrote, 0 when there are none; it sets
+    // no error then, but a failed write does.
+    SDL_ClearError();
     int rc = SDL_SaveAllDollarTemplates(rw);
-    SDL_RWclose(rw);
-    if(0 == rc) {
-        PyErr_SetString(pysdl_Error, SDL_GetError());
+    if(!_close_written(rw, '\0' != *SDL_GetError(), "could not write the gesture templates")) {
         return NULL;
     }
     return PyLong_FromLong(rc);
@@ -512,18 +540,24 @@ PyMethodDef pysdl_input_methods[] = {
       "\n"
       "The result arrives as a DOLLARRECORD event." },
     { "LoadDollarTemplates",      PySDL_LoadDollarTemplates,     METH_VARARGS,
-      "LoadDollarTemplates($module, touch_id, path, /)\n--\n\n"
-      "Load $1 gesture templates from the file at path (a str) for a touch\n"
-      "device; return how many were loaded." },
+      "LoadDollarTemplates($module, touch_id, file, /)\n--\n\n"
+      "Load $1 gesture templates for a touch device (-1 for every one);\n"
+      "return how many were loaded.\n"
+      "\n"
+      "file is a path (str or os.PathLike) or the file's contents as a\n"
+      "bytes-like object. Raises SDL2.error if it holds no template." },
     { "SaveDollarTemplate",       PySDL_SaveDollarTemplate,      METH_VARARGS,
       "SaveDollarTemplate($module, gesture_id, path, /)\n--\n\n"
-      "Write one $1 gesture template to the file at path (a str)." },
+      "Write one $1 gesture template to the file at path (str, bytes or\n"
+      "os.PathLike).\n"
+      "\n"
+      "Raises SDL2.error for an unknown gesture_id or a failed write." },
     { "SaveAllDollarTemplates",   PySDL_SaveAllDollarTemplates,  METH_O,
       "SaveAllDollarTemplates($module, path, /)\n--\n\n"
-      "Write every $1 gesture template to the file at path (a str); return\n"
-      "how many were written.\n"
+      "Write every $1 gesture template to the file at path (str, bytes or\n"
+      "os.PathLike); return how many were written, 0 if there are none.\n"
       "\n"
-      "Raises SDL2.error if there are none to write." },
+      "Raises SDL2.error if a write fails." },
 
     { NULL }
 };

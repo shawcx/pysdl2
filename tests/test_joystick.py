@@ -440,3 +440,195 @@ def test_new_event_constants(sdl):
     for name in ('CONTROLLERTOUCHPADDOWN', 'CONTROLLERTOUCHPADMOTION', 'CONTROLLERTOUCHPADUP',
                  'CONTROLLERSENSORUPDATE', 'CONTROLLER_BINDTYPE_HAT', 'JOYSTICK_AXIS_MAX'):
         assert isinstance(getattr(sdl, name), int)
+
+
+# --- subsystem shutdown, argument guards, GIL --------------------------------
+
+def _stop(sdl, flag):
+    '''Quit `flag` until it has really stopped: subsystems are refcounted, and
+    the fixtures here start them once per test.'''
+    for _ in range(10000):
+        if not sdl.WasInit(flag):
+            return
+        sdl.QuitSubSystem(flag)
+    raise AssertionError('subsystem %#x never stopped' % flag)
+
+
+@pytest.fixture
+def fresh_subsystems(sdl):
+    '''Joysticks and game controllers each started once, so one QuitSubSystem
+    stops the controllers and leaves the joysticks running (a controller
+    holds its own reference on the joystick subsystem). Started again after.'''
+    if not hasattr(sdl, 'JoystickAttachVirtual'):
+        pytest.skip('virtual joysticks need SDL >= 2.0.14')
+    _stop(sdl, sdl.INIT_GAMECONTROLLER)
+    _stop(sdl, sdl.INIT_JOYSTICK)
+    sdl.InitSubSystem(sdl.INIT_JOYSTICK)
+    sdl.InitSubSystem(sdl.INIT_GAMECONTROLLER)
+    yield
+    sdl.InitSubSystem(sdl.INIT_JOYSTICK | sdl.INIT_GAMECONTROLLER)
+
+
+def test_wrappers_invalidated_when_subsystems_stop(sdl, fresh_subsystems):
+    index = sdl.JoystickAttachVirtual(sdl.JOYSTICK_TYPE_GAMECONTROLLER, 4, 6, 1)
+    js = sdl.Joystick(index)
+    gc = sdl.GameController(index) if sdl.IsGameController(index) else None
+    from_gc = gc.GetJoystick() if gc else sdl.JoystickFromInstanceID(js.InstanceID())
+
+    sdl.QuitSubSystem(sdl.INIT_GAMECONTROLLER)  # SDL frees every controller
+    assert not sdl.WasInit(sdl.INIT_GAMECONTROLLER) and sdl.WasInit(sdl.INIT_JOYSTICK)
+    if gc is not None:
+        with pytest.raises(sdl.error):
+            gc.Name()
+        with pytest.raises(sdl.error):
+            gc.GetButton(sdl.CONTROLLER_BUTTON_A)
+        assert gc.Attached() is False and gc.HasLED() is False
+        gc.Close()
+    assert js.NumAxes() == 4 and from_gc.NumButtons() == 6  # joysticks still run
+
+    sdl.QuitSubSystem(sdl.INIT_JOYSTICK)  # SDL frees every joystick
+    assert not sdl.WasInit(sdl.INIT_JOYSTICK)
+    for stale in (js, from_gc):
+        with pytest.raises(sdl.error):
+            stale.NumAxes()
+        assert stale.Attached() is False
+    js.Close()
+    del js, from_gc, gc  # dealloc must not close them again
+
+
+def test_quitting_joysticks_releases_virtual_callbacks(sdl, fresh_subsystems):
+    import gc
+    import weakref
+
+    if not hasattr(sdl, 'JoystickAttachVirtualEx'):
+        pytest.skip('JoystickAttachVirtualEx needs SDL >= 2.24')
+
+    class Callback:
+        def __call__(self, low, high):
+            pass
+
+    cb = Callback()
+    ref = weakref.ref(cb)
+    sdl.JoystickAttachVirtualEx(rumble=cb)
+    del cb
+    _stop(sdl, sdl.INIT_GAMECONTROLLER)
+    _stop(sdl, sdl.INIT_JOYSTICK)  # SDL detaches every virtual joystick
+    gc.collect()
+    assert ref() is None
+
+
+def test_virtual_joystick_attached_while_stopped_keeps_callbacks(sdl, fresh_subsystems):
+    import gc
+
+    if not hasattr(sdl, 'JoystickAttachVirtualEx'):
+        pytest.skip('JoystickAttachVirtualEx needs SDL >= 2.24')
+    _stop(sdl, sdl.INIT_GAMECONTROLLER)
+    _stop(sdl, sdl.INIT_JOYSTICK)
+    calls = []
+    try:
+        index = sdl.JoystickAttachVirtualEx(rumble=lambda low, high: calls.append((low, high)))
+    except sdl.error:
+        pytest.skip('this SDL attaches virtual joysticks only while joysticks run')
+    iid = sdl.JoystickGetDeviceInstanceID(index)
+
+    # Any Quit checks every subsystem. Joysticks are stopped, but this device
+    # outlives that, so the binding must keep its callbacks.
+    sdl.QuitSubSystem(sdl.INIT_HAPTIC)
+    gc.collect()
+
+    sdl.InitSubSystem(sdl.INIT_JOYSTICK)
+    found = [i for i in range(sdl.NumJoysticks()) if sdl.JoystickGetDeviceInstanceID(i) == iid]
+    if not found:
+        pytest.skip('this SDL drops virtual joysticks attached before it starts')
+    js = sdl.Joystick(found[0])
+    try:
+        js.Rumble(1, 2, 10)
+        assert (1, 2) in calls
+    finally:
+        js.Close()
+        sdl.JoystickDetachVirtual(found[0])
+
+
+def test_closed_device_raises_before_parsing_argument(sdl):
+    # The guard's SDL2.error used to be clobbered by PyLong_AsLong's TypeError.
+    js = sdl.Joystick()
+    for name in ('GetAxis', 'GetButton', 'GetHat', 'GetBall', 'GetAxisInitialState',
+                 'SetPlayerIndex'):
+        with pytest.raises(sdl.error):
+            getattr(js, name)('not an int')
+    gc = sdl.GameController()
+    for name in ('GetAxis', 'GetButton', 'GetBindForAxis', 'GetBindForButton',
+                 'SetPlayerIndex', 'HasAxis', 'HasButton', 'HasSensor', 'IsSensorEnabled',
+                 'GetNumTouchpadFingers', 'GetSensorDataRate',
+                 'GetAppleSFSymbolsNameForButton', 'GetAppleSFSymbolsNameForAxis'):
+        with pytest.raises(sdl.error):
+            getattr(gc, name)('not an int')
+
+
+def _run(sdl, code, timeout=60):
+    '''Run `code` in a fresh interpreter: a deadlock shows up as a timeout
+    instead of hanging the suite.'''
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ, PYTHONPATH=os.path.dirname(sdl.__file__))
+    out = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True,
+                         text=True, timeout=timeout)
+    assert out.returncode == 0 and out.stdout.strip().endswith('ok'), out.stderr or out.stdout
+
+
+def test_joystick_calls_wait_for_the_joystick_lock_without_the_gil(sdl):
+    # A thread holding SDL's joystick lock (LockJoysticks, or SDL itself while
+    # it runs a virtual-joystick callback that sleeps) needs the GIL back to
+    # release it; calls on other threads must wait for the lock without it.
+    if not hasattr(sdl, 'JoystickAttachVirtual'):
+        pytest.skip('virtual joysticks need SDL >= 2.0.14')
+    _run(sdl, '''
+import threading, time, SDL2
+SDL2.SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
+SDL2.Init(SDL2.INIT_JOYSTICK | SDL2.INIT_GAMECONTROLLER)
+index = SDL2.JoystickAttachVirtual(SDL2.JOYSTICK_TYPE_GAMECONTROLLER, 2, 2, 0)
+js = SDL2.Joystick(index)
+gc = SDL2.GameController(index) if SDL2.IsGameController(index) else None
+
+def calls():
+    js.NumAxes(); js.GetAxis(0); js.Name(); SDL2.NumJoysticks(); SDL2.JoystickUpdate()
+    if gc is not None:
+        gc.GetButton(SDL2.CONTROLLER_BUTTON_A); gc.Name(); SDL2.GameControllerUpdate()
+
+SDL2.LockJoysticks()
+worker = threading.Thread(target=calls)
+worker.start()
+time.sleep(0.2)  # the worker is now waiting for the lock
+SDL2.UnlockJoysticks()
+worker.join()
+
+if hasattr(SDL2, "JoystickAttachVirtualEx"):
+    entered = threading.Event()
+    def update():
+        entered.set()
+        time.sleep(0.002)  # gives up the GIL while SDL holds the joystick lock
+    vindex = SDL2.JoystickAttachVirtualEx(naxes=1, update=update)
+    vjs = SDL2.Joystick(vindex)
+    stop = threading.Event()
+    def pump():
+        while not stop.is_set():
+            SDL2.JoystickUpdate()
+            time.sleep(0.001)  # SDL's mutex isn't fair: leave the main thread a gap
+    pumper = threading.Thread(target=pump)
+    pumper.start()
+    assert entered.wait(5)
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline:
+        vjs.GetAxis(0); calls()
+    stop.set()
+    pumper.join()
+    vjs.Close()
+    SDL2.JoystickDetachVirtual(vindex)
+
+if gc is not None:
+    gc.Close()
+js.Close()
+SDL2.Quit()
+print("ok")
+''')

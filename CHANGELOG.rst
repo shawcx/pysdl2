@@ -12,6 +12,77 @@ Unreleased
 * ``tools/check_docstrings.py`` (run in CI) checks each signature against the
   C argument parsing; ``tests/test_docs.py`` checks the built module.
 
+Fixed
+^^^^^
+
+Crashes and memory corruption:
+
+* ``PushEvent`` with ``DROPFILE`` / ``DROPTEXT`` / ``SYSWMEVENT`` or a text
+  event freed or copied a bogus pointer; those types now raise ValueError.
+* ``CreateSoftwareRenderer`` didn't keep its Surface alive; it does now, and
+  the renderer is destroyed (its textures invalidated) if SDL frees that
+  surface.
+* Out-of-bounds reads and writes from unchecked sizes: ``Palette.SetColors``
+  (``first``), ``Texture.Update`` and ``CreateRGBSurface*From`` (buffer length,
+  pitch), ``Texture.Lock`` (a rect outside the texture), ``Mix_*`` channel
+  numbers below -1, ``Mix_GroupChannel`` one past the end, and any ``Mix_*``
+  channel call after ``Mix_CloseAudio``.
+* ``Texture.Lock``'s view stayed live after ``Unlock()`` or the texture's
+  destruction; it is now a copy that ``Unlock()`` writes back.
+* NULL strings: ``GetCurrentVideoDriver()`` without video (now ``None``),
+  ``GetAudioDeviceName`` with a bad index and ``GetWindowTitle`` on a closed
+  window (now raise).
+* An uninitialised ``SDL2.Surface()``, ``del surf.pixels``, and
+  ``SetWindowIcon`` with a non-Surface crashed; they raise now.
+* Audio devices kept their ids after audio stopped, so dropping a stale
+  ``Audio`` could close a newer device; they are invalidated now. Resampling
+  ``AudioStream``\ s that may use libsamplerate are invalidated too, because
+  SDL unloads it.
+* ``Audio.Open`` wrote 4-byte ints into the 1- and 2-byte spec fields.
+* Joysticks, game controllers, haptics and sensors kept freed pointers after
+  their subsystem stopped (``Quit`` / ``QuitSubSystem``); they are closed and
+  raise now.
+* Sensor readings past what the device provides were uninitialised; they are
+  0.0 now.
+
+Deadlocks (the GIL is now released):
+
+* ``Quit``, ``QuitSubSystem``, ``AudioQuit`` and ``AudioInit`` with a Python
+  audio callback running; message boxes; ``LoadWAV``.
+* Joystick, game-controller and sensor calls (``LockJoysticks``,
+  ``LockSensors``, ``SensorUpdate`` and every method) against a thread whose
+  virtual-joystick callback or event watcher needs the GIL.
+
+Wrong results:
+
+* ``RenderReadPixels`` returned uninitialised bytes outside the viewport; the
+  ``Surface.pixels`` getter read an RLE surface without locking it;
+  ``GetWindowPosition`` / ``GetWindowSize`` / ``GL_GetDrawableSize`` could
+  return uninitialised ints; ``SetWindowResizable(1)`` disabled resizing.
+* Bad argument types were not caught (``0 > PyArg_ParseTuple`` and unchecked
+  ``PyLong_AsLong``) in ``GL_SetAttribute``, the display queries,
+  ``ShowCursor`` and others; they raise TypeError now.
+* ``GL_CreateContext`` leaked the context it replaced.
+
+Changed
+^^^^^^^
+
+* ``CreateRGBSurfaceFrom`` / ``CreateRGBSurfaceWithFormatFrom`` need a
+  writable buffer (``bytearray``, not ``bytes``): SDL writes into it.
+* ``Texture.Lock`` returns a view of a copy; writes after ``Unlock()`` are
+  ignored, and locking twice raises.
+* ``Audio`` methods other than ``Close`` raise on an unopened or invalidated
+  device; ``Audio()`` takes no arguments; ``Audio.Open`` range-checks its
+  values.
+* ``Mix_PlayChannel`` / ``Mix_FadeInChannel`` raise for a channel that doesn't
+  exist.
+* ``RenderReadPixels(None)`` with a viewport returns the whole output, the
+  viewport's pixels in place.
+* ``LoadWAV``, ``LoadDollarTemplates`` and the dollar-template save functions
+  accept ``os.PathLike`` (and ``LoadWAV`` / ``LoadDollarTemplates`` the
+  file's bytes); ``SaveAllDollarTemplates`` returns 0 when there is nothing
+  to save.
+
 0.3.0 (2026-09-27)
 ------------------
 

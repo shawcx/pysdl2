@@ -47,11 +47,44 @@ PyTypeObject PySDL_AudioStream_Type = {
                     "\n"
                     "Formats are SDL2.AUDIO_* constants. Put() audio in the source\n"
                     "format and Get() it back in the destination format. Freed when the\n"
-                    "object is dropped.",
+                    "object is dropped.\n"
+                    "\n"
+                    "When SDL_AUDIO_RESAMPLING_MODE asks for libsamplerate, SDL loads it\n"
+                    "at audio init and unloads it when audio shuts down. A stream that\n"
+                    "converts between rates, made while audio runs with that hint set,\n"
+                    "may use it: once audio shuts down, its methods raise SDL2.error and\n"
+                    "it is leaked rather than freed.",
     .tp_methods   = PySDL_AudioStream_methods,
     .tp_init      = (initproc)PySDL_AudioStream_Type_init,
     .tp_new       = PyType_GenericNew
 };
+
+// Streams that may resample with libsamplerate. SDL loads it at audio init
+// when SDL_HINT_AUDIO_RESAMPLING_MODE is set to anything but "default"/"0",
+// for streams whose rates differ, and unloads it when audio shuts down (also
+// on AudioInit, which restarts audio): such a stream can then be neither used
+// nor freed, since SDL calls through function pointers it has nulled. SDL
+// reads the hint at audio init; reading it when the stream is made is the
+// nearest the binding can get. Any other value counts too (SDL would ignore
+// it), which errs on the safe side.
+static PySDL_Registry _src_streams;
+
+static int _may_use_libsamplerate(int src_rate, int dst_rate) {
+    if(src_rate == dst_rate || NULL == SDL_GetCurrentAudioDriver()) {
+        return 0;
+    }
+    const char *hint = SDL_GetHint(SDL_HINT_AUDIO_RESAMPLING_MODE);
+    return NULL != hint && '\0' != hint[0] && '0' != hint[0] && 0 != SDL_strcasecmp(hint, "default");
+}
+
+// Audio has shut down (PySDL_CheckAudioGone): drop the streams that may hold
+// libsamplerate state, without freeing them.
+void PySDL_InvalidateAudioStreams(void) {
+    for(Py_ssize_t idx = 0; idx < _src_streams.len; ++idx) {
+        ((PySDL_AudioStream *)_src_streams.items[idx])->stream = NULL;
+    }
+    _src_streams.len = 0;
+}
 
 static int PySDL_AudioStream_Type_init(PySDL_AudioStream *self, PyObject *args, PyObject *kwds) {
     int src_format = 0, src_channels = 0, src_rate = 0;
@@ -64,8 +97,18 @@ static int PySDL_AudioStream_Type_init(PySDL_AudioStream *self, PyObject *args, 
         return -1;
     }
 
-    self->stream = NULL;
+    // A second __init__: the old stream is either untracked or from this audio
+    // session, so it can still be freed.
+    PySDL_RegistryRemove(&_src_streams, (PyObject *)self);
+    if(NULL != self->stream) {
+        SDL_FreeAudioStream(self->stream);
+        self->stream = NULL;
+    }
     if(src_rate > 0 && dst_rate > 0) {
+        int tracked = _may_use_libsamplerate(src_rate, dst_rate);
+        if(tracked && 0 > PySDL_RegistryAdd(&_src_streams, (PyObject *)self)) {
+            return -1;
+        }
         self->stream = SDL_NewAudioStream(
             (SDL_AudioFormat)src_format, (Uint8)src_channels, src_rate,
             (SDL_AudioFormat)dst_format, (Uint8)dst_channels, dst_rate);
@@ -78,6 +121,7 @@ static int PySDL_AudioStream_Type_init(PySDL_AudioStream *self, PyObject *args, 
 }
 
 static void PySDL_AudioStream_Type_dealloc(PySDL_AudioStream *self) {
+    PySDL_RegistryRemove(&_src_streams, (PyObject *)self);
     if(NULL != self->stream) {
         SDL_FreeAudioStream(self->stream);
         self->stream = NULL;
@@ -87,7 +131,7 @@ static void PySDL_AudioStream_Type_dealloc(PySDL_AudioStream *self) {
 
 static SDL_AudioStream * _stream(PySDL_AudioStream *self) {
     if(NULL == self->stream) {
-        PyErr_SetString(pysdl_Error, "AudioStream is not initialized");
+        PyErr_SetString(pysdl_Error, "AudioStream is not initialized (or audio shut down since)");
         return NULL;
     }
     return self->stream;

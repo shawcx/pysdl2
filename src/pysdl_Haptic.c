@@ -148,11 +148,17 @@ PyTypeObject PySDL_Haptic_Type = {
                     "\n"
                     "device_index runs from 0 to NumHaptics() - 1. HapticOpenFromMouse()\n"
                     "and HapticOpenFromJoystick() also return one. The device is closed\n"
-                    "by Close() or when the object is dropped.",
+                    "by Close() or when the object is dropped, and stopping the haptic\n"
+                    "subsystem (Quit(), QuitSubSystem()) closes every Haptic; other\n"
+                    "methods then raise SDL2.error.",
     .tp_methods   = PySDL_Haptic_methods,
     .tp_init      = (initproc)PySDL_Haptic_Type_init,
     .tp_new       = PyType_GenericNew
 };
+
+// Every live Haptic wrapper. When the haptic subsystem stops, SDL closes and
+// frees every haptic device, so PySDL_CheckHapticsGone() nulls them all.
+static PySDL_Registry _haptics;
 
 static int PySDL_Haptic_Type_init(PySDL_Haptic *self, PyObject *args, PyObject *kwds) {
     int index = -1;
@@ -160,6 +166,9 @@ static int PySDL_Haptic_Type_init(PySDL_Haptic *self, PyObject *args, PyObject *
         return -1;
     }
     self->haptic = NULL;
+    if(0 > PySDL_RegistryAdd(&_haptics, (PyObject *)self)) {
+        return -1;
+    }
     if(index >= 0) {
         self->haptic = SDL_HapticOpen(index);
         if(NULL == self->haptic) {
@@ -171,6 +180,7 @@ static int PySDL_Haptic_Type_init(PySDL_Haptic *self, PyObject *args, PyObject *
 }
 
 static void PySDL_Haptic_Type_dealloc(PySDL_Haptic *self) {
+    PySDL_RegistryRemove(&_haptics, (PyObject *)self);
     if(NULL != self->haptic) {
         SDL_HapticClose(self->haptic);
         self->haptic = NULL;
@@ -324,16 +334,18 @@ static PyObject * PySDL_Haptic_RumbleStop(PySDL_Haptic *self, PyObject *ign) {
 
 static PyObject * PySDL_Haptic_SetGain(PySDL_Haptic *self, PyObject *arg) {
     SDL_Haptic *h = _h(self);
+    if(NULL == h) return NULL;
     long gain = PyLong_AsLong(arg);
-    if(NULL == h || (-1 == gain && PyErr_Occurred())) return NULL;
+    if(-1 == gain && PyErr_Occurred()) return NULL;
     if(0 > SDL_HapticSetGain(h, (int)gain)) return _raise();
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Haptic_SetAutocenter(PySDL_Haptic *self, PyObject *arg) {
     SDL_Haptic *h = _h(self);
+    if(NULL == h) return NULL;
     long pct = PyLong_AsLong(arg);
-    if(NULL == h || (-1 == pct && PyErr_Occurred())) return NULL;
+    if(-1 == pct && PyErr_Occurred()) return NULL;
     if(0 > SDL_HapticSetAutocenter(h, (int)pct)) return _raise();
     Py_RETURN_NONE;
 }
@@ -406,24 +418,27 @@ static PyObject * PySDL_Haptic_RunEffect(PySDL_Haptic *self, PyObject *args, PyO
 
 static PyObject * PySDL_Haptic_StopEffect(PySDL_Haptic *self, PyObject *arg) {
     SDL_Haptic *h = _h(self);
+    if(NULL == h) return NULL;
     long effect_id = PyLong_AsLong(arg);
-    if(NULL == h || (-1 == effect_id && PyErr_Occurred())) return NULL;
+    if(-1 == effect_id && PyErr_Occurred()) return NULL;
     if(0 > SDL_HapticStopEffect(h, (int)effect_id)) return _raise();
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Haptic_DestroyEffect(PySDL_Haptic *self, PyObject *arg) {
     SDL_Haptic *h = _h(self);
+    if(NULL == h) return NULL;
     long effect_id = PyLong_AsLong(arg);
-    if(NULL == h || (-1 == effect_id && PyErr_Occurred())) return NULL;
+    if(-1 == effect_id && PyErr_Occurred()) return NULL;
     SDL_HapticDestroyEffect(h, (int)effect_id);
     Py_RETURN_NONE;
 }
 
 static PyObject * PySDL_Haptic_GetEffectStatus(PySDL_Haptic *self, PyObject *arg) {
     SDL_Haptic *h = _h(self);
+    if(NULL == h) return NULL;
     long effect_id = PyLong_AsLong(arg);
-    if(NULL == h || (-1 == effect_id && PyErr_Occurred())) return NULL;
+    if(-1 == effect_id && PyErr_Occurred()) return NULL;
     int rc = SDL_HapticGetEffectStatus(h, (int)effect_id);
     if(0 > rc) return _raise();
     return PyBool_FromLong(rc);
@@ -478,12 +493,19 @@ static PyObject * PySDL_HapticOpenFromMouse(PyObject *self, PyObject *ign) {
     return (PyObject *)wrapper;
 }
 
+// These two take SDL's joystick lock (SDL >= 2.26), so like the joystick calls
+// they run with the GIL released (see pysdl_Joystick.c).
 static PyObject * PySDL_JoystickIsHaptic(PyObject *self, PyObject *arg) {
     if(!PyObject_TypeCheck(arg, &PySDL_Joystick_Type)) {
         PyErr_SetString(PyExc_TypeError, "expected an SDL2.Joystick");
         return NULL;
     }
-    return PyBool_FromLong(SDL_JoystickIsHaptic(((PySDL_Joystick *)arg)->joystick) == SDL_TRUE);
+    SDL_Joystick *js = ((PySDL_Joystick *)arg)->joystick;
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+    rc = SDL_JoystickIsHaptic(js);
+    Py_END_ALLOW_THREADS
+    return PyBool_FromLong(rc == SDL_TRUE);
 }
 
 static PyObject * PySDL_HapticOpenFromJoystick(PyObject *self, PyObject *arg) {
@@ -493,7 +515,12 @@ static PyObject * PySDL_HapticOpenFromJoystick(PyObject *self, PyObject *arg) {
     }
     PySDL_Haptic *wrapper = (PySDL_Haptic *)PySDL_New(&PySDL_Haptic_Type);
     if(NULL == wrapper) return NULL;
-    wrapper->haptic = SDL_HapticOpenFromJoystick(((PySDL_Joystick *)arg)->joystick);
+    SDL_Joystick *js = ((PySDL_Joystick *)arg)->joystick;
+    SDL_Haptic *haptic;
+    Py_BEGIN_ALLOW_THREADS
+    haptic = SDL_HapticOpenFromJoystick(js);
+    Py_END_ALLOW_THREADS
+    wrapper->haptic = haptic;
     if(NULL == wrapper->haptic) {
         Py_DECREF(wrapper);
         return _raise();
@@ -532,3 +559,13 @@ PyMethodDef pysdl_haptic_methods[] = {
       "joystick first leaves the haptic device unusable." },
     { NULL }
 };
+
+// SDL_HapticQuit closes and frees every haptic device.
+void PySDL_CheckHapticsGone(void) {
+    if(SDL_WasInit(SDL_INIT_HAPTIC)) {
+        return;
+    }
+    for(Py_ssize_t idx = 0; idx < _haptics.len; ++idx) {
+        ((PySDL_Haptic *)_haptics.items[idx])->haptic = NULL;
+    }
+}

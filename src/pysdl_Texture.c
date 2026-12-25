@@ -39,7 +39,10 @@ static PyMethodDef PySDL_Texture_methods[] = {
       "\n"
       "pitch is the length of a row in bytes; 0 or less means packed rows:\n"
       "the width of rect (or of the texture) times the bytes per pixel.\n"
-      "pixels must hold h rows of pitch bytes (this is not checked)." },
+      "Raises ValueError if pitch is shorter than a row of pixels, or if\n"
+      "pixels holds less than h rows of pitch bytes (the last row needs\n"
+      "only its pixels; a planar YUV texture also needs its chroma planes,\n"
+      "of (h + 1) // 2 rows each, after the h rows of Y)." },
     { "UpdateYUV",    (PyCFunction)PySDL_Texture_UpdateYUV,    METH_VARARGS | METH_KEYWORDS,
       "UpdateYUV($self, yplane, ypitch, uplane, upitch, vplane, vpitch, rect=None)\n--\n\n"
       "Replace the pixels of a planar YV12 or IYUV texture, or of rect\n"
@@ -53,17 +56,23 @@ static PyMethodDef PySDL_Texture_methods[] = {
       "Lock a TEXTUREACCESS_STREAMING texture, or rect (x, y, w, h) of it,\n"
       "for writing. Return (pixels, pitch).\n"
       "\n"
-      "pixels is a writable memoryview of pitch * h bytes over the locked\n"
-      "region and pitch the length of a row in bytes. The memory is\n"
-      "write-only (it need not hold the current contents) and is valid only\n"
-      "until Unlock(), which uploads the changes; don't touch the view\n"
-      "after that." },
+      "pixels is a writable memoryview, pitch * h bytes, of a copy of the\n"
+      "locked region: row r starts at byte r * pitch and its first w\n"
+      "pixels are the texture's; bytes past them are ignored. The copy is\n"
+      "of SDL's locked memory, which is write-only: it need not hold the\n"
+      "texture's current contents. Unlock() copies the rows back and\n"
+      "uploads them; writes to the view after that go nowhere.\n"
+      "\n"
+      "rect must lie inside the texture with w and h > 0 (ValueError\n"
+      "otherwise). Raises SDL2.error if the texture is already locked." },
     { "Unlock",       (PyCFunction)PySDL_Texture_Unlock,       METH_NOARGS,
       "Unlock($self, /)\n--\n\n"
       "Unlock the texture and upload the changes made since Lock() or\n"
       "LockToSurface().\n"
       "\n"
-      "A Surface returned by LockToSurface() is emptied (0x0) here." },
+      "The view from Lock() is copied back first; later writes to it go\n"
+      "nowhere. A Surface returned by LockToSurface() is emptied (0x0)\n"
+      "here." },
     { "SetColorMod",  (PyCFunction)PySDL_Texture_SetColorMod,  METH_VARARGS,
       "SetColorMod($self, r, g, b, /)\n--\n\n"
       "Set the colour multiplied into copies of the texture; each 0-255." },
@@ -112,8 +121,9 @@ static PyMethodDef PySDL_Texture_methods[] = {
       "Draw into the Surface (it is write-only: it need not hold the current\n"
       "contents), then call Unlock() to upload. The Surface belongs to the\n"
       "texture: Unlock(), dropping the texture or destroying its Renderer\n"
-      "empties it (0x0). Raises if the texture is already locked to a\n"
-      "surface.\n"
+      "empties it (0x0). SDL clips rect to the texture; a rect of negative\n"
+      "size (or a 2-item rect) raises ValueError. Raises SDL2.error if the\n"
+      "texture is already locked.\n"
       "\n"
       "Requires SDL >= 2.0.12." },
 #endif
@@ -155,6 +165,9 @@ PyTypeObject PySDL_Texture_Type = {
     .tp_new       = PyType_GenericNew
 };
 
+static void _detach_locked(PySDL_Texture *self);
+static void _drop_lock(PySDL_Texture *self, int commit);
+
 static int PySDL_Texture_Type_init(PySDL_Texture *self, PyObject *args, PyObject *kwds) {
     PyObject *renderer = NULL;
     unsigned int format = SDL_PIXELFORMAT_RGBA8888;
@@ -168,8 +181,11 @@ static int PySDL_Texture_Type_init(PySDL_Texture *self, PyObject *args, PyObject
         return -1;
     }
 
+    // A repeated __init__ abandons the old texture: let go of its locks first
+    // (no-ops on a fresh object, which tp_new zeroes).
+    _detach_locked(self);
+    _drop_lock(self, 0);
     self->texture = NULL;
-    self->locked = NULL;
     self->renderer = NULL;
 
     // No renderer: internal allocation; the caller fills in ->texture.
@@ -202,10 +218,29 @@ static void _detach_locked(PySDL_Texture *self) {
     Py_CLEAR(self->locked);
 }
 
+// Let go of Lock()'s buffer, first copying its rows into SDL's locked memory
+// if `commit`. The view handed out still works but writes go nowhere.
+static void _drop_lock(PySDL_Texture *self, int commit) {
+    if(NULL == self->lockbuf.obj) {
+        return;
+    }
+    if(commit) {
+        const Uint8 *src = self->lockbuf.buf;
+        for(int row = 0; row < self->lockrows; ++row) {
+            memcpy(self->lockpixels + (size_t)row * self->lockpitch,
+                   src + (size_t)row * self->lockpitch, (size_t)self->lockrowlen);
+        }
+    }
+    PyBuffer_Release(&self->lockbuf);
+    self->lockpixels = NULL;
+}
+
 // The owning renderer is being destroyed and will free this texture: drop the
-// pointer (methods then raise "Invalid texture") and empty any locked Surface.
+// pointer (methods then raise "Invalid texture"), empty any locked Surface and
+// drop Lock()'s buffer without copying it into the doomed texture.
 void PySDL_TextureInvalidate(PySDL_Texture *self) {
     _detach_locked(self);
+    _drop_lock(self, 0);
     self->texture = NULL;
     self->renderer = NULL;
 }
@@ -213,6 +248,7 @@ void PySDL_TextureInvalidate(PySDL_Texture *self) {
 static void PySDL_Texture_Type_dealloc(PySDL_Texture *self) {
     PySDL_TextureForget(self);
     _detach_locked(self);
+    _drop_lock(self, 0);  // the texture is destroyed below: nothing to upload
     if(NULL != self->texture) {
         SDL_DestroyTexture(self->texture);
         self->texture = NULL;
@@ -223,6 +259,17 @@ static void PySDL_Texture_Type_dealloc(PySDL_Texture *self) {
 static PyObject * _raise(void) {
     PyErr_SetString(pysdl_Error, SDL_GetError());
     return NULL;
+}
+
+// Bytes in a row of w pixels of format (packed YUV comes in 4-byte pairs).
+static Sint64 _row_bytes(Uint32 format, int w) {
+    switch(format) {
+    case SDL_PIXELFORMAT_YUY2:
+    case SDL_PIXELFORMAT_UYVY:
+    case SDL_PIXELFORMAT_YVYU:
+        return 4 * (((Sint64)w + 1) / 2);
+    }
+    return (Sint64)w * SDL_BYTESPERPIXEL(format);
 }
 
 static PyObject * PySDL_Texture_Query(PySDL_Texture *self, PyObject *ign) {
@@ -256,14 +303,46 @@ static PyObject * PySDL_Texture_Update(PySDL_Texture *self, PyObject *args, PyOb
         rp = &rect;
     }
 
+    Uint32 format = 0;
+    int w = 0;
+    int h = 0;
+    if(0 > SDL_QueryTexture(self->texture, &format, NULL, &w, &h)) {
+        PyBuffer_Release(&pixels);
+        return _raise();
+    }
+    if(rp) {
+        w = rect.w;
+        h = rect.h;
+    }
+    Sint64 row = _row_bytes(format, w);
     if(pitch <= 0) {
-        Uint32 format = 0;
-        int width = 0;
-        if(0 > SDL_QueryTexture(self->texture, &format, NULL, &width, NULL)) {
-            PyBuffer_Release(&pixels);
-            return _raise();
+        pitch = (row > INT_MAX) ? INT_MAX : (int)row;
+    }
+
+    // SDL reads h rows from pixels, pitch apart, without knowing its length
+    // (it clips rect to the texture first, which only reads less).
+    if(w > 0 && h > 0) {
+        Sint64 need = (Sint64)pitch * (h - 1) + row;
+        switch(format) {
+        case SDL_PIXELFORMAT_YV12:
+        case SDL_PIXELFORMAT_IYUV:
+        case SDL_PIXELFORMAT_NV12:
+        case SDL_PIXELFORMAT_NV21:
+            // h full rows of Y, then 2x2-subsampled chroma: two planes of
+            // (pitch + 1) // 2 per row, or one interleaved plane of twice that.
+            need = (Sint64)pitch * h + 2 * (Sint64)((pitch + 1) / 2) * ((h + 1) / 2);
+            break;
         }
-        pitch = (rp ? rect.w : width) * SDL_BYTESPERPIXEL(format);
+        if(pitch < row) {
+            PyBuffer_Release(&pixels);
+            PyErr_Format(PyExc_ValueError, "pitch %d is shorter than a row of %lld bytes", pitch, (long long)row);
+            return NULL;
+        }
+        if(pixels.len < need) {
+            PyBuffer_Release(&pixels);
+            PyErr_Format(PyExc_ValueError, "pixels holds %zd bytes, needs %lld", pixels.len, (long long)need);
+            return NULL;
+        }
     }
 
     int rc = SDL_UpdateTexture(self->texture, rp, pixels.buf, pitch);
@@ -323,16 +402,37 @@ done:
     return result;
 }
 
+// Lock(rect=None) -> (view, pitch). SDL's locked memory can go away on Unlock
+// (D3D11, Metal) and goes away with the texture, so Python never sees it: the
+// view is over a bytearray holding a copy of the locked rows, which Unlock
+// copies back. A view kept after that writes into memory nobody reads.
 static PyObject * PySDL_Texture_Lock(PySDL_Texture *self, PyObject *args) {
     PyObject *rect_py = NULL;
     if(!PyArg_ParseTuple(args, "|O", &rect_py)) {
         return NULL;
     }
+    if(NULL != self->lockbuf.obj || NULL != self->locked) {
+        PyErr_SetString(pysdl_Error, "Texture is already locked");
+        return NULL;
+    }
 
-    SDL_Rect rect;
+    Uint32 format = 0;
+    SDL_Rect rect = {0, 0, 0, 0};
+    if(0 > SDL_QueryTexture(self->texture, &format, NULL, &rect.w, &rect.h)) {
+        return _raise();
+    }
     SDL_Rect *rp = NULL;
     if(rect_py && rect_py != Py_None) {
+        int tw = rect.w;
+        int th = rect.h;
         if(!PyToRect(rect_py, &rect)) {
+            return NULL;
+        }
+        // SDL doesn't check the rect: outside the texture it would hand back
+        // a pointer outside the texture's memory.
+        if(rect.w <= 0 || rect.h <= 0 || rect.x < 0 || rect.y < 0
+            || rect.x > tw - rect.w || rect.y > th - rect.h) {
+            PyErr_SetString(PyExc_ValueError, "rect must be (x, y, w, h) inside the texture, with w and h > 0");
             return NULL;
         }
         rp = &rect;
@@ -344,26 +444,46 @@ static PyObject * PySDL_Texture_Lock(PySDL_Texture *self, PyObject *args) {
         return _raise();
     }
 
-    int height;
-    if(rp) {
-        height = rect.h;
-    } else if(0 > SDL_QueryTexture(self->texture, NULL, NULL, NULL, &height)) {
-        SDL_UnlockTexture(self->texture);
-        return _raise();
-    }
-
-    // Writable view of the locked region; only valid until Unlock().
-    PyObject *view = PyMemoryView_FromMemory((char *)pixels, (Py_ssize_t)pitch * height, PyBUF_WRITE);
-    if(NULL == view) {
+    // h rows, pitch apart, as before the copy: the view is pitch * h bytes.
+    // Only each row's w pixels go to and from SDL's memory (past the last
+    // row's pixels may be the end of the texture's memory).
+    int rowlen = rect.w * SDL_BYTESPERPIXEL(format);
+    Sint64 size = (Sint64)pitch * rect.h;
+    PyObject *buffer = (size > PY_SSIZE_T_MAX)
+        ? PyErr_NoMemory() : PyByteArray_FromStringAndSize(NULL, (Py_ssize_t)size);
+    if(NULL == buffer) {
         SDL_UnlockTexture(self->texture);
         return NULL;
     }
+    Uint8 *copy = (Uint8 *)PyByteArray_AS_STRING(buffer);
+    memset(copy, 0, (size_t)size);  // the bytes between rows are not part of the lock
+    for(int row = 0; row < rect.h; ++row) {
+        memcpy(copy + (size_t)row * pitch, (Uint8 *)pixels + (size_t)row * pitch, (size_t)rowlen);
+    }
+
+    // Our own export pins the bytearray's size until Unlock copies from it.
+    PyObject *view = NULL;
+    if(0 > PyObject_GetBuffer(buffer, &self->lockbuf, PyBUF_SIMPLE)
+        || NULL == (view = PyMemoryView_FromObject(buffer))) {
+        if(NULL != self->lockbuf.obj) {
+            PyBuffer_Release(&self->lockbuf);
+        }
+        Py_DECREF(buffer);
+        SDL_UnlockTexture(self->texture);
+        return NULL;
+    }
+    Py_DECREF(buffer);
+    self->lockpixels = pixels;
+    self->lockpitch = pitch;
+    self->lockrows = rect.h;
+    self->lockrowlen = rowlen;
 
     return Py_BuildValue("(Ni)", view, pitch);
 }
 
 static PyObject * PySDL_Texture_Unlock(PySDL_Texture *self, PyObject *ign) {
     _detach_locked(self);
+    _drop_lock(self, 1);  // into SDL's memory before it uploads it
     SDL_UnlockTexture(self->texture);
     Py_RETURN_NONE;
 }
@@ -471,8 +591,8 @@ static PyObject * PySDL_Texture_LockToSurface(PySDL_Texture *self, PyObject *arg
     if(!PyArg_ParseTuple(args, "|O", &rect_py)) {
         return NULL;
     }
-    if(NULL != self->locked) {
-        PyErr_SetString(pysdl_Error, "Texture is already locked to a surface");
+    if(NULL != self->locked || NULL != self->lockbuf.obj) {
+        PyErr_SetString(pysdl_Error, "Texture is already locked");
         return NULL;
     }
 
@@ -480,6 +600,12 @@ static PyObject * PySDL_Texture_LockToSurface(PySDL_Texture *self, PyObject *arg
     SDL_Rect *rp = NULL;
     if(rect_py && rect_py != Py_None) {
         if(!PyToRect(rect_py, &rect)) {
+            return NULL;
+        }
+        // SDL clips the rect to the texture, which turns a 2-item rect (w and
+        // h of -1) into a silent 0x0 lock.
+        if(rect.w < 0 || rect.h < 0) {
+            PyErr_SetString(PyExc_ValueError, "rect must be (x, y, w, h) with w and h >= 0");
             return NULL;
         }
         rp = &rect;

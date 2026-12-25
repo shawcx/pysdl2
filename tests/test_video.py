@@ -43,6 +43,41 @@ def test_window_grab_roundtrip(window):
     assert window.GetWindowGrab() is False
 
 
+def test_window_setters_check_arguments(window, sdl):
+    with pytest.raises(TypeError):
+        window.SetWindowIcon(object())  # was cast to a Surface unchecked
+    window.SetWindowIcon(sdl.CreateRGBSurface((16, 16)))
+    with pytest.raises(TypeError):
+        window.SetWindowTitle(42)
+    window.SetWindowTitle('renamed')
+    assert window.GetWindowTitle() == 'renamed'
+    with pytest.raises(TypeError):
+        window.SetWindowBrightness('bright')
+
+    class Truthy:
+        def __bool__(self):
+            raise RuntimeError('truth tested')
+
+    # Any truthy value enables resizing (the dummy driver can't, so the
+    # flag isn't observable here): the argument must be truth-tested.
+    with pytest.raises(RuntimeError):
+        window.SetWindowResizable(Truthy())
+    window.SetWindowResizable(1)
+    window.SetWindowResizable(0)
+
+
+def test_invalidated_window_getters(sdl):
+    window = sdl.Window('owner', (16, 16))
+    borrowed = sdl.GetWindowFromID(window.GetWindowID())
+    del window
+    with pytest.raises(sdl.error):
+        borrowed.GetWindowTitle()  # SDL returns NULL: this used to crash
+    # SDL writes nothing for an invalid window; these returned stack garbage.
+    assert borrowed.GetWindowPosition() == (0, 0)
+    assert borrowed.GetWindowSize() == (0, 0)
+    assert borrowed.GL_GetDrawableSize() == (0, 0)
+
+
 def test_window_bordered_and_modal(window, sdl):
     window.SetWindowBordered(False)
     window.SetWindowBordered(True)
@@ -97,6 +132,30 @@ def test_display_queries(sdl):
     assert closest is None or len(closest) == 4
 
 
+def test_module_queries_check_arguments(sdl):
+    # A non-int used to reach SDL as -1 with the TypeError still pending.
+    for fn in (sdl.GetDesktopDisplayMode, sdl.GetCurrentDisplayMode, sdl.GetDisplayBounds,
+               sdl.GetDisplayDPI, sdl.GL_GetAttribute, sdl.GL_SetSwapInterval,
+               sdl.GetRenderDriverInfo):
+        with pytest.raises(TypeError):
+            fn('x')
+    # PyArg_ParseTuple's 0 was tested as `0 > ok`, so bad arguments ran SDL.
+    with pytest.raises(TypeError):
+        sdl.GL_SetAttribute('x', 1)
+    with pytest.raises(TypeError):
+        sdl.GL_SetAttribute(sdl.GL_DOUBLEBUFFER)
+
+
+def test_render_and_video_driver_lists(sdl):
+    drivers = sdl.GetVideoDrivers()
+    assert 'dummy' in drivers and all(isinstance(d, str) for d in drivers)
+    for index in range(sdl.GetNumRenderDrivers()):
+        name, flags, formats, max_w, max_h = sdl.GetRenderDriverInfo(index)
+        assert isinstance(name, str) and all(isinstance(f, int) for f in formats)
+    with pytest.raises(sdl.error):
+        sdl.GetRenderDriverInfo(sdl.GetNumRenderDrivers())
+
+
 def test_get_window_from_id_is_borrowed(sdl, window):
     fetched = sdl.GetWindowFromID(window.GetWindowID())
     assert fetched.GetWindowID() == window.GetWindowID()
@@ -126,6 +185,15 @@ def test_show_message_box_rejects_bad_config(sdl):
         sdl.ShowMessageBox([1, 2, 3])
     with pytest.raises(KeyError):
         sdl.ShowMessageBox({'title': 'x', 'message': 'y'})  # no buttons
+    # Each of these fails before a box opens.
+    with pytest.raises(TypeError):
+        sdl.ShowMessageBox({'buttons': [[1, 'OK']]})  # a list button was a SystemError
+    with pytest.raises(TypeError):
+        sdl.ShowMessageBox({'buttons': [(1, 'OK')], 'title': 5})
+    with pytest.raises(TypeError):
+        sdl.ShowMessageBox({'buttons': [(1, 'OK')], 'flags': 'x'})
+    with pytest.raises(TypeError):
+        sdl.ShowMessageBox({'buttons': [(1, 'OK')], 'window': object()})
 
 
 # --- locales / GL / Vulkan ------------------------------------------------
@@ -443,6 +511,21 @@ def test_video_quit_and_init_invalidate_windows(sdl):
         SDL2.VideoInit('dummy')  # restarting video destroys existing windows
         assert raises(window.GetWindowID) and (surface.w, surface.h) == (0, 0)
         del window, surface
+        gc.collect()
+        SDL2.Quit()
+    ''')
+
+
+def test_queries_without_video(sdl):
+    _run_teardown_script(sdl, '''
+        window = SDL2.Window('w', (16, 16))
+        SDL2.VideoQuit()
+        assert SDL2.GetCurrentVideoDriver() is None  # SDL's NULL once crashed here
+        assert raises(window.GetWindowTitle)
+        assert window.GetWindowSize() == (0, 0)
+        SDL2.VideoInit('dummy')
+        assert SDL2.GetCurrentVideoDriver() == 'dummy'
+        del window
         gc.collect()
         SDL2.Quit()
     ''')

@@ -120,3 +120,16 @@ def test_rdtsc_and_error_msg(sdl):
         sdl.SetError('pysdl2 test error')
         assert sdl.GetErrorMsg() == sdl.GetError() == 'pysdl2 test error'
         sdl.ClearError()
+
+
+def test_audio_device_queries_check_arguments(sdl):
+    with pytest.raises(TypeError):
+        sdl.GetNumAudioDevices('x', 'y')  # parse failures were never caught
+    with pytest.raises(TypeError):
+        sdl.GetAudioDeviceName('x')
+    count = sdl.GetNumAudioDevices()
+    for index in range(count):
+        assert isinstance(sdl.GetAudioDeviceName(index), str)
+    for index in (-1, max(count, 0) + 100):
+        with pytest.raises(sdl.error):
+            sdl.GetAudioDeviceName(index)  # SDL's NULL used to crash
