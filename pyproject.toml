@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "SDL2"
+version = "0.3.0"
+description = "Python3 bindings for SDL2"
+readme = "README.rst"
+requires-python = ">=3.10"
+authors = [{ name = "Matthew Shaw", email = "mshaw.cx@gmail.com" }]
+# setup.py supplies the licence: the metadata field it goes in depends on the
+# setuptools version (see the comment there).
+dynamic = ["license"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Software Development :: Libraries",
+]
+
+[project.urls]
+Homepage = "https://github.com/shawcx/pysdl2"
+Changelog = "https://github.com/shawcx/pysdl2/blob/main/CHANGELOG.rst"
+Issues = "https://github.com/shawcx/pysdl2/issues"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools]
+# The package is a single C extension (setup.py) with no Python modules. Saying
+# so turns off package discovery, which would otherwise take src/ for a
+# src-layout package dir and write SDL2.egg-info into it.
+py-modules = []

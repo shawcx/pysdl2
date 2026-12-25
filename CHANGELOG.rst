@@ -12,6 +12,17 @@ Unreleased
 * ``tools/check_docstrings.py`` (run in CI) checks each signature against the
   C argument parsing; ``tests/test_docs.py`` checks the built module.
 
+Packaging
+^^^^^^^^^
+
+* Metadata moved from ``setup.py`` to ``pyproject.toml`` (PEP 517 / 621,
+  setuptools backend); ``setup.cfg`` is gone. ``setup.py`` now only probes for
+  SDL and builds the extension. The licence is recorded as a PEP 639
+  ``License-Expression`` when built with setuptools 77 or newer.
+* The sdist includes the whole test suite (``tests/conftest.py`` was missing).
+* CI builds the sdist and wheel with ``python -m build`` and tests the
+  installed wheel (``PYSDL_TEST_INSTALLED=1``).
+
 Fixed
 ^^^^^
 

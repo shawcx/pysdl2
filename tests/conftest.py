@@ -25,14 +25,17 @@ def _built_module_dir():
     return None
 
 
-# Always build: setup.py only recompiles when a source changed, and skipping
-# this would silently test a stale .so after editing the C code.
-subprocess.run([sys.executable, 'setup.py', '-q', 'build'], cwd=_ROOT, check=True,
-               stdout=subprocess.DEVNULL)
-_moddir = _built_module_dir()
+# PYSDL_TEST_INSTALLED=1 tests the SDL2 that pip installed (CI installs the
+# wheel built by `python -m build`). Otherwise build in place and test that:
+# always build, since setup.py only recompiles when a source changed and
+# skipping this would silently test a stale .so after editing the C code.
+if os.environ.get('PYSDL_TEST_INSTALLED') != '1':
+    subprocess.run([sys.executable, 'setup.py', '-q', 'build'], cwd=_ROOT, check=True,
+                   stdout=subprocess.DEVNULL)
+    _moddir = _built_module_dir()
 
-if _moddir is not None and _moddir not in sys.path:
-    sys.path.insert(0, _moddir)
+    if _moddir is not None and _moddir not in sys.path:
+        sys.path.insert(0, _moddir)
 
 
 @pytest.fixture(scope='session')

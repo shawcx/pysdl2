@@ -33,7 +33,9 @@ Building
 --------
 
 	* ``pip install .`` -- build and install
-	* ``python3 setup.py build`` -- build in place under ``build/``
+	* ``python3 -m build`` -- build an sdist and a wheel into ``dist/`` (needs ``build``)
+	* ``python3 setup.py build`` -- build in place under ``build/`` for development;
+	  ``python3 -m pytest`` does this before testing
 	* ``make`` -- build a Debian package into ``deb_dist/`` (needs ``stdeb``)
 
 Example

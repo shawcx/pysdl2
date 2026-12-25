@@ -31,13 +31,26 @@ force a build without one. Everything for a satellite library is inside its
 
 Then:
 - `pip install .` — build and install the extension
+- `python3 -m build` — sdist and wheel into `dist/` (`pip install build`). The
+  wheel is built from the sdist, so this also checks that `MANIFEST.in` bundles
+  everything (`src/` headers, `tests/`) that the Debian package build compiles from
 - `python3 setup.py build` — compile in place under `build/` without installing
-- `python3 setup.py sdist` — source tarball; `MANIFEST.in` bundles `src/` so the
-  Debian package build can compile from it
+  (what `tests/conftest.py` runs; there is no PEP 517 equivalent for an
+  incremental in-tree build)
 - `make` — build a `.deb` into `deb_dist/` via stdeb (`pip install 'stdeb>=0.11'`:
   Ubuntu 24.04's packaged 0.10 breaks on Python 3.12). `stdeb.cfg` sets the
   maintainer and Build-Depends (all four SDL dev packages, so the package always
   has SDL2_ttf / SDL2_mixer); runtime Depends come from `${shlibs:Depends}`.
+
+Metadata (name, version, classifiers, URLs) lives in `pyproject.toml`'s
+`[project]` table; the version is set there only. `setup.py` only builds the
+extension and supplies the licence. stdeb and the Debian build drive `setup.py`
+with the *system* setuptools (68 on Ubuntu 24.04), so `pyproject.toml` must stay
+readable by setuptools 68: PEP 639's `license = "MIT"` needs >= 77 and the
+table form is deprecated there, hence `dynamic = ["license"]` and `setup.py`
+passing `license_expression` on >= 77, `license` below. `[tool.setuptools]
+py-modules = []` stops package discovery, which would treat `src/` as a
+src-layout package dir and write `SDL2.egg-info` into it.
 
 `setup.py` asks `sdl2-config` / `pkg-config` where SDL2 is and always appends
 `/usr/local` and `/opt/homebrew` as a fallback. All of `src/*.c` is globbed into
@@ -82,8 +95,11 @@ for a headless build) and sdl2-compat from source and put its `lib/` on
 `LD_LIBRARY_PATH`. The joystick tests also set
 `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS`: SDL drops joystick input while windows
 exist but none has focus, and SDL 2.0.20's dummy driver never gives focus. `tests/conftest.py` forces the `dummy` video/audio drivers, runs
-`setup.py build` (a no-op when nothing changed) and puts the `build/lib*` dir for
-the running interpreter on `sys.path`; the `sdl` fixture
+`setup.py build` (a no-op when nothing changed — it compares mtimes, so after
+restoring older files run `setup.py build --force`) and puts the `build/lib*` dir
+for the running interpreter on `sys.path`. With `PYSDL_TEST_INSTALLED=1` it does
+neither and the tests import the installed `SDL2`: CI builds with `python -m
+build`, installs the wheel and tests that. The `sdl` fixture
 does one `Init`/`Quit` per session. Run one file with `python3 -m pytest
 tests/test_audio.py`. `tests/test_mixer.py` skips without SDL2_mixer; it runs on
 the dummy audio driver (a real audio thread) and polls with deadlines instead of

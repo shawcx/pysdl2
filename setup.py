@@ -64,17 +64,18 @@ for pkg, header, lib, define, env in OPTIONAL:
         defines.append((define, '1'))
 
 
+# Metadata is in pyproject.toml; this file only builds the extension, whose
+# flags have to be probed. It also supplies the licence: PEP 639's
+# License-Expression needs setuptools >= 77, while older ones, such as Ubuntu
+# 24.04's that builds the Debian package, only take the free-text field and
+# reject the SPDX form in pyproject.toml.
+if int(setuptools.__version__.split('.')[0]) >= 77:
+    license_metadata = {'license_expression': 'MIT'}
+else:
+    license_metadata = {'license': 'MIT'}
+
 setuptools.setup(
-    name             = 'SDL2',
-    version          = '0.3.0',
-    author           = 'Matthew Shaw',
-    author_email     = 'mshaw.cx@gmail.com',
-    url              = 'https://github.com/shawcx/pysdl2',
-    license          = 'MIT',
-    description      = 'Python3 bindings for SDL2',
-    long_description = open('README.rst').read(),
-    long_description_content_type = 'text/x-rst',
-    python_requires  = '>=3.10',
+    **license_metadata,
     ext_modules = [
         setuptools.Extension(
             'SDL2',
@@ -86,17 +87,4 @@ setuptools.setup(
             libraries     = libs
             )
         ],
-    classifiers=[
-        'Development Status :: 4 - Beta',
-        'Intended Audience :: Developers',
-        'License :: OSI Approved :: MIT License',
-        'Operating System :: POSIX :: Linux',
-        'Operating System :: MacOS',
-        'Programming Language :: C',
-        'Programming Language :: Python :: 3',
-        'Programming Language :: Python :: 3 :: Only',
-        'Topic :: Multimedia :: Graphics',
-        'Topic :: Multimedia :: Sound/Audio',
-        'Topic :: Software Development :: Libraries',
-        ]
     )
