@@ -89,8 +89,10 @@ window-grab and `Measure` tests).
 SDL2 API on SDL3; it reports version 2.32.50+ (`_is_sdl2_compat` in
 `tests/test_joystick.py`). Known differences the tests allow for: virtual-joystick
 callback results come back inverted (an sdl2-compat bug — its wrappers return the
-SDL2 `int` as SDL3's `bool`), and closing a rumbling joystick sends no final
-`rumble(0, 0)`. To reproduce on Linux, build SDL3 3.4 (`-DSDL_UNIX_CONSOLE_BUILD=ON`
+SDL2 `int` as SDL3's `bool`), closing a rumbling joystick sends no final
+`rumble(0, 0)`, and stopping audio destroys every `AudioStream` (SDL3 does; methods
+then raise "Parameter 'stream' is invalid", and freeing stays safe because
+sdl2-compat clears its inner pointer). To reproduce on Linux, build SDL3 3.4 (`-DSDL_UNIX_CONSOLE_BUILD=ON`
 for a headless build) and sdl2-compat from source and put its `lib/` on
 `LD_LIBRARY_PATH`. The joystick tests also set
 `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS`: SDL drops joystick input while windows

@@ -53,7 +53,9 @@ PyTypeObject PySDL_AudioStream_Type = {
                     "at audio init and unloads it when audio shuts down. A stream that\n"
                     "converts between rates, made while audio runs with that hint set,\n"
                     "may use it: once audio shuts down, its methods raise SDL2.error and\n"
-                    "it is leaked rather than freed.",
+                    "it is leaked rather than freed. Under sdl2-compat (SDL2 on SDL3),\n"
+                    "audio shutdown destroys every stream, whose methods then raise\n"
+                    "SDL2.error.",
     .tp_methods   = PySDL_AudioStream_methods,
     .tp_init      = (initproc)PySDL_AudioStream_Type_init,
     .tp_new       = PyType_GenericNew

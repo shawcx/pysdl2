@@ -304,9 +304,12 @@ def test_load_wav_accepts_pathlike_and_buffers(sdl, tmp_path):
 def test_audio_stream_survives_audio_quit_without_libsamplerate(sdl):
     # SDL < 2.24 frees its built-in resampler's table when audio stops; the
     # binding rebuilds it, so resampling streams keep working (they crashed).
-    # One stream is made before audio first starts.
+    # One stream is made before audio first starts. SDL3 (sdl2-compat) instead
+    # destroys every stream with audio: there they raise, and dropping them
+    # must still be safe.
     _run_script(sdl, '''
-import SDL2
+import gc, SDL2
+compat = tuple(SDL2.GetVersion()) >= (2, 32, 50)
 early = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 48000)
 stops = (lambda: SDL2.QuitSubSystem(SDL2.INIT_AUDIO), SDL2.AudioQuit, SDL2.Quit)
 for stop in stops:
@@ -315,10 +318,18 @@ for stop in stops:
     same_rate = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_F32SYS, 2, 22050)
     stop()
     for stream in (early, resampling, same_rate):
-        stream.Put(bytes(4000))
+        try:
+            stream.Put(bytes(4000))
+        except SDL2.error:
+            assert compat, "an SDL2 stream died with audio"
+            continue
         stream.Flush()
         assert stream.Available() > 0
         stream.Clear()
+    del resampling, same_rate
+    gc.collect()
+del early
+gc.collect()
 print("ok")
 ''', env={'SDL_AUDIO_RESAMPLING_MODE': 'default'})
 
