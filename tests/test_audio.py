@@ -302,16 +302,23 @@ def test_load_wav_accepts_pathlike_and_buffers(sdl, tmp_path):
 
 
 def test_audio_stream_survives_audio_quit_without_libsamplerate(sdl):
+    # SDL < 2.24 frees its built-in resampler's table when audio stops; the
+    # binding rebuilds it, so resampling streams keep working (they crashed).
+    # One stream is made before audio first starts.
     _run_script(sdl, '''
 import SDL2
-SDL2.Init(SDL2.INIT_AUDIO)
-resampling = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 44100)
-same_rate = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_F32SYS, 2, 22050)
-SDL2.QuitSubSystem(SDL2.INIT_AUDIO)
-for stream in (resampling, same_rate):
-    stream.Put(bytes(4000))
-    stream.Flush()
-    assert stream.Available() > 0
+early = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 48000)
+stops = (lambda: SDL2.QuitSubSystem(SDL2.INIT_AUDIO), SDL2.AudioQuit, SDL2.Quit)
+for stop in stops:
+    SDL2.Init(SDL2.INIT_AUDIO)
+    resampling = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_S16SYS, 1, 44100)
+    same_rate = SDL2.AudioStream(SDL2.AUDIO_S16SYS, 1, 22050, SDL2.AUDIO_F32SYS, 2, 22050)
+    stop()
+    for stream in (early, resampling, same_rate):
+        stream.Put(bytes(4000))
+        stream.Flush()
+        assert stream.Available() > 0
+        stream.Clear()
 print("ok")
 ''', env={'SDL_AUDIO_RESAMPLING_MODE': 'default'})
 

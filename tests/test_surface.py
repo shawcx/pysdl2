@@ -335,4 +335,10 @@ def test_create_from_rejects_yuv_and_unknown_formats(sdl):
     with pytest.raises(sdl.error):
         sdl.CreateRGBSurfaceWithFormatFrom(bytearray(64), (4, 4), sdl.PIXELFORMAT_IYUV)
     with pytest.raises(sdl.error):
-        sdl.CreateRGBSurfaceFrom(bytearray(64), (4, 4), 24)  # RGBA masks at 24 bits
+        sdl.CreateRGBSurfaceFrom(bytearray(64), (4, 4), 7)  # no 7-bit format exists
+    # RGBA masks at 24 bits: SDL >= 2.24 calls that unknown, while 2.0.20's
+    # lookup falls through to the 32-bit case and picks RGBA8888. Either way the
+    # buffer is checked against the format SDL really uses, not the depth asked
+    # for: 48 bytes is a 4x4 surface at 24 bits but too short at 32.
+    with pytest.raises((sdl.error, ValueError)):
+        sdl.CreateRGBSurfaceFrom(bytearray(48), (4, 4), 24)

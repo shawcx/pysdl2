@@ -77,13 +77,34 @@ static int _may_use_libsamplerate(int src_rate, int dst_rate) {
     return NULL != hint && '\0' != hint[0] && '0' != hint[0] && 0 != SDL_strcasecmp(hint, "default");
 }
 
+// SDL before 2.24 frees its built-in resampler's filter table in
+// SDL_AudioQuit and rebuilds it only when a stream that converts rates is made,
+// so every existing such stream would then read through a NULL table on its
+// next Put (a crash). Making and freeing a throwaway one rebuilds the table, and
+// the streams carry on. Checked against the SDL actually loaded, not the
+// headers. The table is gone between SDL_AudioQuit and this call: a stream used
+// meanwhile from another thread can still crash.
+static void _restore_resample_filter(void) {
+    SDL_version linked;
+    SDL_GetVersion(&linked);
+    if(SDL_VERSIONNUM(linked.major, linked.minor, linked.patch) >= SDL_VERSIONNUM(2, 24, 0)) {
+        return;
+    }
+    SDL_AudioStream *probe = SDL_NewAudioStream(AUDIO_S16SYS, 1, 22050, AUDIO_S16SYS, 1, 44100);
+    if(NULL != probe) {
+        SDL_FreeAudioStream(probe);
+    }
+}
+
 // Audio has shut down (PySDL_CheckAudioGone): drop the streams that may hold
-// libsamplerate state, without freeing them.
+// libsamplerate state, without freeing them, and give the others back the
+// resampler table older SDL freed.
 void PySDL_InvalidateAudioStreams(void) {
     for(Py_ssize_t idx = 0; idx < _src_streams.len; ++idx) {
         ((PySDL_AudioStream *)_src_streams.items[idx])->stream = NULL;
     }
     _src_streams.len = 0;
+    _restore_resample_filter();
 }
 
 static int PySDL_AudioStream_Type_init(PySDL_AudioStream *self, PyObject *args, PyObject *kwds) {

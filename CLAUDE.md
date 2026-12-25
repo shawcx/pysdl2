@@ -252,6 +252,10 @@ and releases its callback, and a zero id makes every method but `Close` raise
 `AudioStream` created while `SDL_AUDIO_RESAMPLING_MODE` was set may use
 libsamplerate, which SDL unloads with audio, so such streams (`_src_streams`)
 are nulled and leaked rather than freed.
+SDL < 2.24 also frees its built-in resampler's table in `SDL_AudioQuit`, which
+crashed every other rate-converting stream on its next use; the same call
+rebuilds it (`_restore_resample_filter`: make and free a throwaway resampling
+stream), checked against the SDL actually loaded.
 Joysticks, controllers, haptics and sensors register in `tp_init` (`_joysticks`,
 `_controllers`, `_haptics`, `_sensors`) and are nulled when `SDL_WasInit` says
 their subsystem stopped — controllers when *either* the game-controller or the

@@ -38,6 +38,9 @@ Crashes and memory corruption:
   ``Audio`` could close a newer device; they are invalidated now. Resampling
   ``AudioStream``\ s that may use libsamplerate are invalidated too, because
   SDL unloads it.
+* On SDL older than 2.24, an ``AudioStream`` that converts rates crashed on
+  its next use after audio stopped (SDL frees its resampler's table then); the
+  binding rebuilds the table.
 * ``Audio.Open`` wrote 4-byte ints into the 1- and 2-byte spec fields.
 * Joysticks, game controllers, haptics and sensors kept freed pointers after
   their subsystem stopped (``Quit`` / ``QuitSubSystem``); they are closed and
