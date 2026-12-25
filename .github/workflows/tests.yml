@@ -36,10 +36,11 @@ jobs:
       - name: Test (dummy video / audio drivers)
         run: python -m pytest -q -rs
 
-  version-guards:
+  source-checks:
     # Every symbol inside `#if *_VERSION_ATLEAST(x, y, z)` must exist in that
     # release; a guard that is too early only breaks on in-between releases.
-    name: SDL version guards
+    # Every docstring's signature must match the C argument parsing.
+    name: Source checks (version guards, docstrings)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +49,7 @@ jobs:
           path: ~/.cache/pysdl2-headers
           key: sdl-headers-v1
       - run: python3 tools/check_version_guards.py
+      - run: python3 tools/check_docstrings.py
 
   minimal:
     # Only the required libraries: SDL2.Font / SDL2.Chunk must be absent and

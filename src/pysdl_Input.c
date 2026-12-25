@@ -360,53 +360,170 @@ static PyObject * PySDL_SaveAllDollarTemplates(PyObject *self, PyObject *arg) {
 }
 
 PyMethodDef pysdl_input_methods[] = {
-    { "GetKeyName",               PySDL_GetKeyName,               METH_O      },
-    { "GetKeyFromName",           PySDL_GetKeyFromName,           METH_O      },
-    { "GetScancodeName",          PySDL_GetScancodeName,          METH_O      },
-    { "GetScancodeFromName",      PySDL_GetScancodeFromName,      METH_O      },
-    { "GetKeyFromScancode",       PySDL_GetKeyFromScancode,       METH_O      },
-    { "GetScancodeFromKey",       PySDL_GetScancodeFromKey,       METH_O      },
-    { "SetModState",              PySDL_SetModState,              METH_O      },
-    { "GetModState",              PySDL_GetModState,              METH_NOARGS },
-    { "GetKeyState",              PySDL_GetKeyState,              METH_NOARGS },
-    { "GetKeyboardFocus",         PySDL_GetKeyboardFocus,         METH_NOARGS },
-    { "HasScreenKeyboardSupport", PySDL_HasScreenKeyboardSupport, METH_NOARGS },
-    { "IsScreenKeyboardShown",    PySDL_IsScreenKeyboardShown,    METH_O      },
+    { "GetKeyName",               PySDL_GetKeyName,               METH_O,
+      "GetKeyName($module, key, /)\n--\n\n"
+      "Return the readable name of keycode key (an SDL2.K_* value), or \"\"\n"
+      "if it has none." },
+    { "GetKeyFromName",           PySDL_GetKeyFromName,           METH_O,
+      "GetKeyFromName($module, name, /)\n--\n\n"
+      "Return the keycode with this name, or SDL2.K_UNKNOWN." },
+    { "GetScancodeName",          PySDL_GetScancodeName,          METH_O,
+      "GetScancodeName($module, scancode, /)\n--\n\n"
+      "Return the readable name of scancode (an SDL2.SCANCODE_* value), or\n"
+      "\"\" if it has none." },
+    { "GetScancodeFromName",      PySDL_GetScancodeFromName,      METH_O,
+      "GetScancodeFromName($module, name, /)\n--\n\n"
+      "Return the scancode with this name, or SDL2.SCANCODE_UNKNOWN." },
+    { "GetKeyFromScancode",       PySDL_GetKeyFromScancode,       METH_O,
+      "GetKeyFromScancode($module, scancode, /)\n--\n\n"
+      "Return the keycode scancode produces in the current keyboard layout." },
+    { "GetScancodeFromKey",       PySDL_GetScancodeFromKey,       METH_O,
+      "GetScancodeFromKey($module, key, /)\n--\n\n"
+      "Return the scancode that produces keycode key in the current keyboard\n"
+      "layout." },
+    { "SetModState",              PySDL_SetModState,              METH_O,
+      "SetModState($module, modstate, /)\n--\n\n"
+      "Set the current key modifier state (SDL2.KMOD_* flags ORed)." },
+    { "GetModState",              PySDL_GetModState,              METH_NOARGS,
+      "GetModState($module, /)\n--\n\n"
+      "Return the current key modifier state (SDL2.KMOD_* flags ORed)." },
+    { "GetKeyState",              PySDL_GetKeyState,              METH_NOARGS,
+      "GetKeyState($module, /)\n--\n\n"
+      "Return a list of bools, indexed by SDL2.SCANCODE_*, of which keys are\n"
+      "pressed (SDL_GetKeyboardState).\n"
+      "\n"
+      "The list is a snapshot; call again after pumping events." },
+    { "GetKeyboardFocus",         PySDL_GetKeyboardFocus,         METH_NOARGS,
+      "GetKeyboardFocus($module, /)\n--\n\n"
+      "Return the window with keyboard focus, or None.\n"
+      "\n"
+      "The result is a new borrowed Window wrapper: it does not destroy the\n"
+      "window, and it is invalidated when the owning Window is." },
+    { "HasScreenKeyboardSupport", PySDL_HasScreenKeyboardSupport, METH_NOARGS,
+      "HasScreenKeyboardSupport($module, /)\n--\n\n"
+      "Return True if the platform has an on-screen keyboard." },
+    { "IsScreenKeyboardShown",    PySDL_IsScreenKeyboardShown,    METH_O,
+      "IsScreenKeyboardShown($module, window, /)\n--\n\n"
+      "Return True if the on-screen keyboard is shown for window." },
 
-    { "StartTextInput",           PySDL_StartTextInput,          METH_NOARGS },
-    { "StopTextInput",            PySDL_StopTextInput,           METH_NOARGS },
-    { "IsTextInputActive",        PySDL_IsTextInputActive,       METH_NOARGS },
+    { "StartTextInput",           PySDL_StartTextInput,          METH_NOARGS,
+      "StartTextInput($module, /)\n--\n\n"
+      "Start sending TEXTINPUT / TEXTEDITING events (and show the on-screen\n"
+      "keyboard where there is one)." },
+    { "StopTextInput",            PySDL_StopTextInput,           METH_NOARGS,
+      "StopTextInput($module, /)\n--\n\n"
+      "Stop sending TEXTINPUT / TEXTEDITING events." },
+    { "IsTextInputActive",        PySDL_IsTextInputActive,       METH_NOARGS,
+      "IsTextInputActive($module, /)\n--\n\n"
+      "Return True if text input events are enabled." },
 #if SDL_VERSION_ATLEAST(2,0,22)
-    { "ClearComposition",         PySDL_ClearComposition,        METH_NOARGS },
-    { "IsTextInputShown",         PySDL_IsTextInputShown,        METH_NOARGS },
+    { "ClearComposition",         PySDL_ClearComposition,        METH_NOARGS,
+      "ClearComposition($module, /)\n--\n\n"
+      "Discard the IME composition in progress.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "IsTextInputShown",         PySDL_IsTextInputShown,        METH_NOARGS,
+      "IsTextInputShown($module, /)\n--\n\n"
+      "Return True if an IME composition or candidate window is shown.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "ResetKeyboard",            PySDL_ResetKeyboard,           METH_NOARGS },
+    { "ResetKeyboard",            PySDL_ResetKeyboard,           METH_NOARGS,
+      "ResetKeyboard($module, /)\n--\n\n"
+      "Release every pressed key, sending KEYUP events, and clear modifiers.\n"
+      "\n"
+      "The GIL is released while the events are pushed.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
-    { "SetTextInputRect",         PySDL_SetTextInputRect,        METH_O      },
+    { "SetTextInputRect",         PySDL_SetTextInputRect,        METH_O,
+      "SetTextInputRect($module, rect, /)\n--\n\n"
+      "Tell the IME where text is being entered, as (x, y, w, h) in window\n"
+      "coordinates, so it can place its candidate list; None is ignored." },
 
-    { "GetMouseState",            PySDL_GetMouseState,           METH_NOARGS },
-    { "GetGlobalMouseState",      PySDL_GetGlobalMouseState,     METH_NOARGS },
-    { "GetRelativeMouseState",    PySDL_GetRelativeMouseState,   METH_NOARGS },
-    { "WarpMouseInWindow",        PySDL_WarpMouseInWindow,       METH_VARARGS },
-    { "WarpMouseGlobal",          PySDL_WarpMouseGlobal,         METH_VARARGS },
-    { "SetRelativeMouseMode",     PySDL_SetRelativeMouseMode,    METH_O      },
-    { "GetRelativeMouseMode",     PySDL_GetRelativeMouseMode,    METH_NOARGS },
-    { "CaptureMouse",             PySDL_CaptureMouse,            METH_O      },
-    { "GetMouseFocus",            PySDL_GetMouseFocus,           METH_NOARGS },
+    { "GetMouseState",            PySDL_GetMouseState,           METH_NOARGS,
+      "GetMouseState($module, /)\n--\n\n"
+      "Return (buttons, x, y): the button mask (SDL2.BUTTON_*MASK) and the\n"
+      "position relative to the focus window." },
+    { "GetGlobalMouseState",      PySDL_GetGlobalMouseState,     METH_NOARGS,
+      "GetGlobalMouseState($module, /)\n--\n\n"
+      "Return (buttons, x, y): the button mask (SDL2.BUTTON_*MASK) and the\n"
+      "position in desktop coordinates, queried from the OS." },
+    { "GetRelativeMouseState",    PySDL_GetRelativeMouseState,   METH_NOARGS,
+      "GetRelativeMouseState($module, /)\n--\n\n"
+      "Return (buttons, dx, dy): the button mask (SDL2.BUTTON_*MASK) and the\n"
+      "motion since the previous call." },
+    { "WarpMouseInWindow",        PySDL_WarpMouseInWindow,       METH_VARARGS,
+      "WarpMouseInWindow($module, window, x, y, /)\n--\n\n"
+      "Move the mouse pointer to (x, y) in window; None means the window\n"
+      "with mouse focus." },
+    { "WarpMouseGlobal",          PySDL_WarpMouseGlobal,         METH_VARARGS,
+      "WarpMouseGlobal($module, x, y, /)\n--\n\n"
+      "Move the mouse pointer to (x, y) in desktop coordinates." },
+    { "SetRelativeMouseMode",     PySDL_SetRelativeMouseMode,    METH_O,
+      "SetRelativeMouseMode($module, enabled, /)\n--\n\n"
+      "Turn relative mouse mode on or off: the pointer is hidden and\n"
+      "MOUSEMOTION reports relative motion only." },
+    { "GetRelativeMouseMode",     PySDL_GetRelativeMouseMode,    METH_NOARGS,
+      "GetRelativeMouseMode($module, /)\n--\n\n"
+      "Return True if relative mouse mode is on." },
+    { "CaptureMouse",             PySDL_CaptureMouse,            METH_O,
+      "CaptureMouse($module, enabled, /)\n--\n\n"
+      "Turn mouse capture on or off: while on, the focus window gets mouse\n"
+      "events even when the pointer is outside it." },
+    { "GetMouseFocus",            PySDL_GetMouseFocus,           METH_NOARGS,
+      "GetMouseFocus($module, /)\n--\n\n"
+      "Return the window with mouse focus, or None.\n"
+      "\n"
+      "The result is a new borrowed Window wrapper: it does not destroy the\n"
+      "window, and it is invalidated when the owning Window is." },
 
-    { "GetNumTouchDevices",       PySDL_GetNumTouchDevices,      METH_NOARGS },
-    { "GetTouchDevice",           PySDL_GetTouchDevice,          METH_O      },
-    { "GetTouchDeviceType",       PySDL_GetTouchDeviceType,      METH_O      },
+    { "GetNumTouchDevices",       PySDL_GetNumTouchDevices,      METH_NOARGS,
+      "GetNumTouchDevices($module, /)\n--\n\n"
+      "Return the number of touch devices." },
+    { "GetTouchDevice",           PySDL_GetTouchDevice,          METH_O,
+      "GetTouchDevice($module, index, /)\n--\n\n"
+      "Return the touch id of touch device index, or 0 if index is out of\n"
+      "range." },
+    { "GetTouchDeviceType",       PySDL_GetTouchDeviceType,      METH_O,
+      "GetTouchDeviceType($module, touch_id, /)\n--\n\n"
+      "Return the type of a touch device, an SDL2.TOUCH_DEVICE_* constant." },
 #if SDL_VERSION_ATLEAST(2,0,22)
-    { "GetTouchName",             PySDL_GetTouchName,            METH_O      },
+    { "GetTouchName",             PySDL_GetTouchName,            METH_O,
+      "GetTouchName($module, index, /)\n--\n\n"
+      "Return the name of touch device index, or \"\" if it has none.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
 #endif
-    { "GetNumTouchFingers",       PySDL_GetNumTouchFingers,      METH_O      },
-    { "GetTouchFinger",           PySDL_GetTouchFinger,          METH_VARARGS },
-    { "RecordGesture",            PySDL_RecordGesture,           METH_O      },
-    { "LoadDollarTemplates",      PySDL_LoadDollarTemplates,     METH_VARARGS },
-    { "SaveDollarTemplate",       PySDL_SaveDollarTemplate,      METH_VARARGS },
-    { "SaveAllDollarTemplates",   PySDL_SaveAllDollarTemplates,  METH_O      },
+    { "GetNumTouchFingers",       PySDL_GetNumTouchFingers,      METH_O,
+      "GetNumTouchFingers($module, touch_id, /)\n--\n\n"
+      "Return the number of fingers down on a touch device." },
+    { "GetTouchFinger",           PySDL_GetTouchFinger,          METH_VARARGS,
+      "GetTouchFinger($module, touch_id, index, /)\n--\n\n"
+      "Return finger index of a touch device as (finger_id, x, y, pressure),\n"
+      "or None if there is no such finger.\n"
+      "\n"
+      "x, y and pressure are normalised to 0.0 - 1.0." },
+    { "RecordGesture",            PySDL_RecordGesture,           METH_O,
+      "RecordGesture($module, touch_id, /)\n--\n\n"
+      "Start recording a $1 gesture template on a touch device; return\n"
+      "False if the device is not found.\n"
+      "\n"
+      "The result arrives as a DOLLARRECORD event." },
+    { "LoadDollarTemplates",      PySDL_LoadDollarTemplates,     METH_VARARGS,
+      "LoadDollarTemplates($module, touch_id, path, /)\n--\n\n"
+      "Load $1 gesture templates from the file at path (a str) for a touch\n"
+      "device; return how many were loaded." },
+    { "SaveDollarTemplate",       PySDL_SaveDollarTemplate,      METH_VARARGS,
+      "SaveDollarTemplate($module, gesture_id, path, /)\n--\n\n"
+      "Write one $1 gesture template to the file at path (a str)." },
+    { "SaveAllDollarTemplates",   PySDL_SaveAllDollarTemplates,  METH_O,
+      "SaveAllDollarTemplates($module, path, /)\n--\n\n"
+      "Write every $1 gesture template to the file at path (a str); return\n"
+      "how many were written.\n"
+      "\n"
+      "Raises SDL2.error if there are none to write." },
 
     { NULL }
 };

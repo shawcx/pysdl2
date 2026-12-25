@@ -6,7 +6,12 @@ static void       PySDL_Cursor_Type_dealloc (PySDL_Cursor*);
 static PyObject * PySDL_Cursor_Set (PySDL_Cursor*, PyObject*);
 
 static PyMethodDef PySDL_Cursor_methods[] = {
-    { "Set", (PyCFunction)PySDL_Cursor_Set, METH_NOARGS },
+    { "Set", (PyCFunction)PySDL_Cursor_Set, METH_NOARGS,
+      "Set($self, /)\n--\n\n"
+      "Make this the active mouse cursor.\n"
+      "\n"
+      "Raises SDL2.error if the cursor is no longer valid (freed, or video\n"
+      "was shut down)." },
     { NULL }
 };
 
@@ -16,7 +21,14 @@ PyTypeObject PySDL_Cursor_Type = {
     .tp_basicsize = sizeof(PySDL_Cursor),
     .tp_dealloc   = (destructor)PySDL_Cursor_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Cursor(system_cursor_id)",
+    .tp_doc       = "Cursor(system_cursor_id, /)\n--\n\n"
+                    "A mouse cursor; this form makes a system cursor, one of the\n"
+                    "SDL2.SYSTEM_CURSOR_* constants.\n"
+                    "\n"
+                    "CreateCursor, CreateColorCursor, GetCursor and GetDefaultCursor\n"
+                    "also return Cursor objects. A cursor you create is freed when the\n"
+                    "object is dropped; one from GetDefaultCursor is borrowed from SDL.\n"
+                    "Shutting down video frees every cursor: Set() then raises.",
     .tp_methods   = PySDL_Cursor_methods,
     .tp_init      = (initproc)PySDL_Cursor_Type_init,
     .tp_new       = PyType_GenericNew
@@ -189,10 +201,35 @@ static PyObject * PySDL_SetCursor(PyObject *self, PyObject *arg) {
 }
 
 PyMethodDef pysdl_cursor_methods[] = {
-    { "CreateColorCursor", PySDL_CreateColorCursor, METH_VARARGS },
-    { "CreateCursor",      PySDL_CreateCursor,      METH_VARARGS },
-    { "GetCursor",         PySDL_GetCursor,         METH_NOARGS  },
-    { "GetDefaultCursor",  PySDL_GetDefaultCursor,  METH_NOARGS  },
-    { "SetCursor",         PySDL_SetCursor,         METH_O       },
+    { "CreateColorCursor", PySDL_CreateColorCursor, METH_VARARGS,
+      "CreateColorCursor($module, surface, hot_x=0, hot_y=0, /)\n--\n\n"
+      "Return a new Cursor made from a Surface, with its hot spot at\n"
+      "(hot_x, hot_y)." },
+    { "CreateCursor",      PySDL_CreateCursor,      METH_VARARGS,
+      "CreateCursor($module, data, mask, size, hot, /)\n--\n\n"
+      "Return a new black-and-white Cursor from 1-bit-per-pixel bitmaps.\n"
+      "\n"
+      "data and mask are bytes-like, MSB first, each row padded to a whole\n"
+      "byte; size is (w, h) and hot is the hot spot (x, y). Per pixel,\n"
+      "data/mask 1/1 is black, 0/1 white, 0/0 transparent and 1/0 inverted.\n"
+      "Raises ValueError if data or mask is shorter than ((w + 7) // 8) * h\n"
+      "bytes." },
+    { "GetCursor",         PySDL_GetCursor,         METH_NOARGS,
+      "GetCursor($module, /)\n--\n\n"
+      "Return the active cursor, or None if there is none.\n"
+      "\n"
+      "When it is a Cursor you created, that same object is returned;\n"
+      "otherwise a borrowed Cursor wrapping SDL's own cursor." },
+    { "GetDefaultCursor",  PySDL_GetDefaultCursor,  METH_NOARGS,
+      "GetDefaultCursor($module, /)\n--\n\n"
+      "Return SDL's default cursor as a borrowed Cursor, or None if there\n"
+      "is none." },
+    { "SetCursor",         PySDL_SetCursor,         METH_O,
+      "SetCursor($module, cursor, /)\n--\n\n"
+      "Make cursor the active mouse cursor; None just redraws the current\n"
+      "one.\n"
+      "\n"
+      "Raises SDL2.error if cursor is no longer valid (freed, or video was\n"
+      "shut down)." },
     { NULL }
 };

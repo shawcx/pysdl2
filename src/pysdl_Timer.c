@@ -6,7 +6,10 @@ static void       PySDL_Timer_Type_dealloc (PySDL_Timer*);
 static PyObject * PySDL_Timer_Remove (PySDL_Timer*, PyObject*);
 
 static PyMethodDef PySDL_Timer_methods[] = {
-    { "Remove", (PyCFunction)PySDL_Timer_Remove, METH_NOARGS },
+    { "Remove", (PyCFunction)PySDL_Timer_Remove, METH_NOARGS,
+      "Remove($self, /)\n--\n\n"
+      "Cancel the timer. Safe to call more than once, and from inside the\n"
+      "callback. A call already waiting to run is dropped." },
     { NULL }
 };
 
@@ -16,7 +19,7 @@ static PyObject * PySDL_Timer_getid(PyObject *self, void *ign) {
 }
 
 static PyGetSetDef PySDL_Timer_getset[] = {
-    { "id",     PySDL_Timer_getid, NULL, "SDL_TimerID (0 once removed)", NULL },
+    { "id",     PySDL_Timer_getid, NULL, "The SDL timer id; 0 once the timer is removed.", NULL },
     { NULL }
 };
 
@@ -26,8 +29,12 @@ PyTypeObject PySDL_Timer_Type = {
     .tp_basicsize = sizeof(PySDL_Timer),
     .tp_dealloc   = (destructor)PySDL_Timer_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Timer(interval_ms, callback) - callback(interval) returns the "
-                    "next interval, or None to repeat, or 0 to stop",
+    .tp_doc       = "Timer(interval, callback)\n--\n\n"
+                    "Call callback(interval) every `interval` milliseconds (SDL_AddTimer).\n"
+                    "\n"
+                    "The callback runs on SDL's timer thread. It returns the next interval\n"
+                    "in milliseconds, None to keep the same interval, or 0 to stop.\n"
+                    "Dropping the Timer object cancels the timer.",
     .tp_methods   = PySDL_Timer_methods,
     .tp_getset    = PySDL_Timer_getset,
     .tp_init      = (initproc)PySDL_Timer_Type_init,

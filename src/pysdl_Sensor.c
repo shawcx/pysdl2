@@ -14,15 +14,40 @@ static PyObject * PySDL_Sensor_GetDataWithTimestamp (PySDL_Sensor*, PyObject*, P
 static PyObject * PySDL_Sensor_Close             (PySDL_Sensor*, PyObject*);
 
 static PyMethodDef PySDL_Sensor_methods[] = {
-    { "GetName",            (PyCFunction)PySDL_Sensor_GetName,            METH_NOARGS },
-    { "GetType",            (PyCFunction)PySDL_Sensor_GetType,            METH_NOARGS },
-    { "GetNonPortableType", (PyCFunction)PySDL_Sensor_GetNonPortableType, METH_NOARGS },
-    { "GetInstanceID",      (PyCFunction)PySDL_Sensor_GetInstanceID,      METH_NOARGS },
-    { "GetData",            (PyCFunction)PySDL_Sensor_GetData,            METH_VARARGS | METH_KEYWORDS },
+    { "GetName",            (PyCFunction)PySDL_Sensor_GetName,            METH_NOARGS,
+      "GetName($self, /)\n--\n\n"
+      "Return the sensor's name, or \"\" if it has none." },
+    { "GetType",            (PyCFunction)PySDL_Sensor_GetType,            METH_NOARGS,
+      "GetType($self, /)\n--\n\n"
+      "Return the sensor type, an SDL2.SENSOR_* constant." },
+    { "GetNonPortableType", (PyCFunction)PySDL_Sensor_GetNonPortableType, METH_NOARGS,
+      "GetNonPortableType($self, /)\n--\n\n"
+      "Return the platform-dependent sensor type, an int." },
+    { "GetInstanceID",      (PyCFunction)PySDL_Sensor_GetInstanceID,      METH_NOARGS,
+      "GetInstanceID($self, /)\n--\n\n"
+      "Return the sensor's instance id, as used in SENSORUPDATE events." },
+    { "GetData",            (PyCFunction)PySDL_Sensor_GetData,            METH_VARARGS | METH_KEYWORDS,
+      "GetData($self, count=6)\n--\n\n"
+      "Return the latest reading as a tuple of `count` floats.\n"
+      "\n"
+      "count must be 1 to 16 (ValueError otherwise); values the sensor\n"
+      "doesn't provide are 0.0. An accelerometer gives (x, y, z) in m/s^2,\n"
+      "a gyroscope (x, y, z) in radians per second." },
 #if SDL_VERSION_ATLEAST(2,26,0)
-    { "GetDataWithTimestamp", (PyCFunction)PySDL_Sensor_GetDataWithTimestamp, METH_VARARGS | METH_KEYWORDS },
+    { "GetDataWithTimestamp", (PyCFunction)PySDL_Sensor_GetDataWithTimestamp, METH_VARARGS | METH_KEYWORDS,
+      "GetDataWithTimestamp($self, count=6)\n--\n\n"
+      "Return (timestamp_us, values): the latest reading and its time.\n"
+      "\n"
+      "timestamp_us is in microseconds; values is a tuple of `count`\n"
+      "floats as in GetData() (count 1 to 16, ValueError otherwise).\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
 #endif
-    { "Close",              (PyCFunction)PySDL_Sensor_Close,              METH_NOARGS },
+    { "Close",              (PyCFunction)PySDL_Sensor_Close,              METH_NOARGS,
+      "Close($self, /)\n--\n\n"
+      "Close the sensor; other methods then raise SDL2.error.\n"
+      "\n"
+      "Safe to call more than once. Dropping the object also closes it." },
     { NULL }
 };
 
@@ -32,7 +57,11 @@ PyTypeObject PySDL_Sensor_Type = {
     .tp_basicsize = sizeof(PySDL_Sensor),
     .tp_dealloc   = (destructor)PySDL_Sensor_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Sensor(device_index)",
+    .tp_doc       = "Sensor(device_index, /)\n--\n\n"
+                    "Open sensor number device_index (0 to NumSensors() - 1).\n"
+                    "\n"
+                    "SensorFromInstanceID() also returns one. The sensor is closed by\n"
+                    "Close() or when the object is dropped.",
     .tp_methods   = PySDL_Sensor_methods,
     .tp_init      = (initproc)PySDL_Sensor_Type_init,
     .tp_new       = PyType_GenericNew
@@ -249,18 +278,58 @@ static PyObject * PySDL_UnlockSensors(PyObject *self, PyObject *ign) {
 #endif
 
 PyMethodDef pysdl_sensor_methods[] = {
-    { "NumSensors",                 PySDL_NumSensors,                 METH_NOARGS },
-    { "SensorGetDeviceName",        PySDL_SensorGetDeviceName,        METH_O      },
-    { "SensorGetDeviceType",        PySDL_SensorGetDeviceType,        METH_O      },
-    { "SensorGetDeviceInstanceID",  PySDL_SensorGetDeviceInstanceID,  METH_O      },
-    { "SensorUpdate",               PySDL_SensorUpdate,               METH_NOARGS },
+    { "NumSensors",                 PySDL_NumSensors,                 METH_NOARGS,
+      "NumSensors($module, /)\n--\n\n"
+      "Return the number of sensors attached." },
+    { "SensorGetDeviceName",        PySDL_SensorGetDeviceName,        METH_O,
+      "SensorGetDeviceName($module, device_index, /)\n--\n\n"
+      "Return the name of a sensor by device index, or \"\" if it has none\n"
+      "or the index is invalid." },
+    { "SensorGetDeviceType",        PySDL_SensorGetDeviceType,        METH_O,
+      "SensorGetDeviceType($module, device_index, /)\n--\n\n"
+      "Return a sensor's type by device index, an SDL2.SENSOR_* constant.\n"
+      "\n"
+      "An invalid index returns SDL2.SENSOR_INVALID instead of raising." },
+    { "SensorGetDeviceInstanceID",  PySDL_SensorGetDeviceInstanceID,  METH_O,
+      "SensorGetDeviceInstanceID($module, device_index, /)\n--\n\n"
+      "Return the instance id of a sensor by device index.\n"
+      "\n"
+      "An invalid index returns -1 instead of raising." },
+    { "SensorUpdate",               PySDL_SensorUpdate,               METH_NOARGS,
+      "SensorUpdate($module, /)\n--\n\n"
+      "Update the readings of every open sensor.\n"
+      "\n"
+      "The event loop does this already while sensor events are enabled." },
 #if SDL_VERSION_ATLEAST(2,0,9)
-    { "SensorGetDeviceNonPortableType", PySDL_SensorGetDeviceNonPortableType, METH_O },
-    { "SensorFromInstanceID",       PySDL_SensorFromInstanceID,       METH_O      },
+    { "SensorGetDeviceNonPortableType", PySDL_SensorGetDeviceNonPortableType, METH_O,
+      "SensorGetDeviceNonPortableType($module, device_index, /)\n--\n\n"
+      "Return the platform-dependent type of a sensor by device index.\n"
+      "\n"
+      "An invalid index returns -1 instead of raising.\n"
+      "\n"
+      "Requires SDL >= 2.0.9." },
+    { "SensorFromInstanceID",       PySDL_SensorFromInstanceID,       METH_O,
+      "SensorFromInstanceID($module, instance_id, /)\n--\n\n"
+      "Return a new, owned Sensor for an open sensor's instance id, or None.\n"
+      "\n"
+      "The sensor is reopened by device index, so closing the result\n"
+      "leaves other Sensor objects for it open.\n"
+      "\n"
+      "Requires SDL >= 2.0.9." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "LockSensors",                PySDL_LockSensors,                METH_NOARGS },
-    { "UnlockSensors",              PySDL_UnlockSensors,              METH_NOARGS },
+    { "LockSensors",                PySDL_LockSensors,                METH_NOARGS,
+      "LockSensors($module, /)\n--\n\n"
+      "Lock the sensor subsystem against SDL's other threads.\n"
+      "\n"
+      "Pair every call with UnlockSensors().\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "UnlockSensors",              PySDL_UnlockSensors,              METH_NOARGS,
+      "UnlockSensors($module, /)\n--\n\n"
+      "Release the lock taken by LockSensors().\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
     { NULL }
 };

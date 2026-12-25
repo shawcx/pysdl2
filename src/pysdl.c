@@ -115,116 +115,417 @@ static PyObject * PySDL_HasPrimarySelectionText  (PyObject*, PyObject*);
 #endif
 
 static PyMethodDef pysdl_PyMethodDefs[] = {
-    { "Init",                  PySDL_Init,                  METH_VARARGS },
-    { "InitSubSystem",         PySDL_InitSubSystem,         METH_O       },
-    { "QuitSubSystem",         PySDL_QuitSubSystem,         METH_O       },
-    { "WasInit",               PySDL_WasInit,               METH_VARARGS },
-    { "Quit",                  PySDL_Quit,                  METH_NOARGS  },
-    { "GetError",              PySDL_GetError,              METH_NOARGS  },
-    { "Version",               PySDL_Version,               METH_NOARGS  },
-    { "GetPlatform",           PySDL_GetPlatform,           METH_NOARGS  },
-    { "GetCurrentVideoDriver", PySDL_GetCurrentVideoDriver, METH_NOARGS  },
-    { "GetVideoDrivers",       PySDL_GetVideoDrivers,       METH_NOARGS  },
-    { "GetTicks",              PySDL_GetTicks,              METH_NOARGS  },
-    { "LoadBMP",               PySDL_LoadBMP,               METH_O       },
-    { "ShowCursor",            PySDL_ShowCursor,            METH_O       },
+    { "Init",                  PySDL_Init,                  METH_VARARGS,
+      "Init($module, flags=SDL2.INIT_EVERYTHING, /)\n--\n\n"
+      "Initialise the SDL subsystems in flags and return 0.\n"
+      "\n"
+      "flags is SDL2.INIT_* values OR'd together." },
+    { "InitSubSystem",         PySDL_InitSubSystem,         METH_O,
+      "InitSubSystem($module, flags, /)\n--\n\n"
+      "Initialise the subsystems in flags (SDL2.INIT_* values OR'd together).\n"
+      "\n"
+      "Subsystems are reference-counted: pair each call with QuitSubSystem()." },
+    { "QuitSubSystem",         PySDL_QuitSubSystem,         METH_O,
+      "QuitSubSystem($module, flags, /)\n--\n\n"
+      "Release the subsystems in flags (SDL2.INIT_* values OR'd together).\n"
+      "\n"
+      "Subsystems are reference-counted. If this call really stops video,\n"
+      "every Window and Cursor is invalidated as by Quit()." },
+    { "WasInit",               PySDL_WasInit,               METH_VARARGS,
+      "WasInit($module, flags=SDL2.INIT_EVERYTHING, /)\n--\n\n"
+      "Return the subset of flags whose subsystems are initialised." },
+    { "Quit",                  PySDL_Quit,                  METH_NOARGS,
+      "Quit($module, /)\n--\n\n"
+      "Shut down every SDL subsystem.\n"
+      "\n"
+      "SDL destroys every window and cursor, so every Window and Cursor\n"
+      "object is invalidated (its methods raise from then on) and every\n"
+      "window Surface is emptied." },
+    { "GetError",              PySDL_GetError,              METH_NOARGS,
+      "GetError($module, /)\n--\n\n"
+      "Return SDL's last error message, or \"\" if there is none." },
+    { "Version",               PySDL_Version,               METH_NOARGS,
+      "Version($module, /)\n--\n\n"
+      "Return the SDL version this module was compiled against.\n"
+      "\n"
+      "Returns (major, minor, patch). GetVersion() gives the version of the\n"
+      "SDL library loaded at run time." },
+    { "GetPlatform",           PySDL_GetPlatform,           METH_NOARGS,
+      "GetPlatform($module, /)\n--\n\n"
+      "Return the platform name, e.g. \"Linux\", \"Mac OS X\" or \"Windows\"." },
+    { "GetCurrentVideoDriver", PySDL_GetCurrentVideoDriver, METH_NOARGS,
+      "GetCurrentVideoDriver($module, /)\n--\n\n"
+      "Return the name of the video driver in use, e.g. \"x11\".\n"
+      "\n"
+      "Video must be initialised." },
+    { "GetVideoDrivers",       PySDL_GetVideoDrivers,       METH_NOARGS,
+      "GetVideoDrivers($module, /)\n--\n\n"
+      "Return a list of the video driver names compiled into SDL." },
+    { "GetTicks",              PySDL_GetTicks,              METH_NOARGS,
+      "GetTicks($module, /)\n--\n\n"
+      "Return the milliseconds since SDL was initialised.\n"
+      "\n"
+      "The count wraps after about 49 days; GetTicks64() does not." },
+    { "LoadBMP",               PySDL_LoadBMP,               METH_O,
+      "LoadBMP($module, file, /)\n--\n\n"
+      "Load a BMP image and return it as a new Surface.\n"
+      "\n"
+      "file is a path (str or os.PathLike) or the file's contents as a\n"
+      "bytes-like object. The GIL is released while loading." },
+    { "ShowCursor",            PySDL_ShowCursor,            METH_O,
+      "ShowCursor($module, toggle, /)\n--\n\n"
+      "Show (SDL2.ENABLE) or hide (SDL2.DISABLE) the mouse cursor.\n"
+      "\n"
+      "Always returns None, so SDL2.QUERY cannot read the cursor state." },
 
-    { "CreateRGBSurface",     (PyCFunction)PySDL_CreateRGBSurface,     METH_VARARGS | METH_KEYWORDS },
-    { "CreateRGBSurfaceFrom", (PyCFunction)PySDL_CreateRGBSurfaceFrom, METH_VARARGS | METH_KEYWORDS },
-    { "CreateRGBSurfaceWithFormat",     (PyCFunction)PySDL_CreateRGBSurfaceWithFormat,     METH_VARARGS | METH_KEYWORDS },
-    { "CreateRGBSurfaceWithFormatFrom", (PyCFunction)PySDL_CreateRGBSurfaceWithFormatFrom, METH_VARARGS | METH_KEYWORDS },
+    { "CreateRGBSurface",     (PyCFunction)PySDL_CreateRGBSurface,     METH_VARARGS | METH_KEYWORDS,
+      "CreateRGBSurface($module, size, depth=32, rmask=0xff000000, gmask=0x00ff0000, bmask=0x0000ff00, amask=0x000000ff)\n--\n\n"
+      "Return a new Surface of size (w, h) with the given depth and masks.\n"
+      "\n"
+      "The default masks give RGBA8888. With depth=8 and every mask 0 the\n"
+      "surface is paletted." },
+    { "CreateRGBSurfaceFrom", (PyCFunction)PySDL_CreateRGBSurfaceFrom, METH_VARARGS | METH_KEYWORDS,
+      "CreateRGBSurfaceFrom($module, pixels, size, depth=32, rmask=0xff000000, gmask=0x00ff0000, bmask=0x0000ff00, amask=0x000000ff, pitch=0)\n--\n\n"
+      "Return a new Surface that uses the bytes-like pixels as its memory.\n"
+      "\n"
+      "SDL does not copy pixels: the Surface keeps the buffer alive and\n"
+      "drawing on the Surface writes into it (pass a bytearray for that).\n"
+      "pixels must hold at least pitch * h bytes; the size is not checked.\n"
+      "size is (w, h); a pitch of 0 or less means w * depth // 8. Depth\n"
+      "and masks are as for CreateRGBSurface()." },
+    { "CreateRGBSurfaceWithFormat",     (PyCFunction)PySDL_CreateRGBSurfaceWithFormat,     METH_VARARGS | METH_KEYWORDS,
+      "CreateRGBSurfaceWithFormat($module, size, format, depth=0)\n--\n\n"
+      "Return a new Surface of size (w, h) in an SDL2.PIXELFORMAT_* format.\n"
+      "\n"
+      "A depth of 0 or less takes the depth from format." },
+    { "CreateRGBSurfaceWithFormatFrom", (PyCFunction)PySDL_CreateRGBSurfaceWithFormatFrom, METH_VARARGS | METH_KEYWORDS,
+      "CreateRGBSurfaceWithFormatFrom($module, pixels, size, format, depth=0, pitch=0)\n--\n\n"
+      "Return a new Surface that uses the bytes-like pixels as its memory.\n"
+      "\n"
+      "SDL does not copy pixels: the Surface keeps the buffer alive and\n"
+      "drawing on the Surface writes into it (pass a bytearray for that).\n"
+      "pixels must hold at least pitch * h bytes; the size is not checked.\n"
+      "size is (w, h) and format an SDL2.PIXELFORMAT_* value. A depth of 0\n"
+      "or less takes the depth from format; a pitch of 0 or less means w\n"
+      "times the format's bytes per pixel." },
 
-    { "GetPixelFormatName",     PySDL_GetPixelFormatName,     METH_O       },
-    { "PixelFormatEnumToMasks", PySDL_PixelFormatEnumToMasks, METH_O       },
-    { "MasksToPixelFormatEnum", PySDL_MasksToPixelFormatEnum, METH_VARARGS },
-    { "ConvertPixels",          (PyCFunction)PySDL_ConvertPixels, METH_VARARGS | METH_KEYWORDS },
+    { "GetPixelFormatName",     PySDL_GetPixelFormatName,     METH_O,
+      "GetPixelFormatName($module, format, /)\n--\n\n"
+      "Return the name of a pixel format, e.g. \"SDL_PIXELFORMAT_RGBA8888\".\n"
+      "\n"
+      "An unknown value gives \"SDL_PIXELFORMAT_UNKNOWN\"." },
+    { "PixelFormatEnumToMasks", PySDL_PixelFormatEnumToMasks, METH_O,
+      "PixelFormatEnumToMasks($module, format, /)\n--\n\n"
+      "Return (bpp, rmask, gmask, bmask, amask) for an SDL2.PIXELFORMAT_* value." },
+    { "MasksToPixelFormatEnum", PySDL_MasksToPixelFormatEnum, METH_VARARGS,
+      "MasksToPixelFormatEnum($module, bpp, rmask, gmask, bmask, amask, /)\n--\n\n"
+      "Return the SDL2.PIXELFORMAT_* value with this depth and these masks.\n"
+      "\n"
+      "Returns SDL2.PIXELFORMAT_UNKNOWN (0) when no format matches." },
+    { "ConvertPixels",          (PyCFunction)PySDL_ConvertPixels, METH_VARARGS | METH_KEYWORDS,
+      "ConvertPixels($module, size, src_format, src, dst_format, src_pitch=0, dst_pitch=0)\n--\n\n"
+      "Convert a block of pixels to dst_format and return them as bytes.\n"
+      "\n"
+      "size is (w, h); src is a bytes-like object holding the pixels in\n"
+      "src_format. Formats are SDL2.PIXELFORMAT_* values, including the YUV\n"
+      "formats YV12, IYUV, NV12, NV21, YUY2, UYVY and YVYU. A pitch of 0\n"
+      "means tightly packed rows. ValueError for a non-positive size, a\n"
+      "negative pitch, an unsupported format or a src that is too short." },
 #if SDL_VERSION_ATLEAST(2,0,18)
-    { "PremultiplyAlpha",       (PyCFunction)PySDL_PremultiplyAlpha, METH_VARARGS | METH_KEYWORDS },
+    { "PremultiplyAlpha",       (PyCFunction)PySDL_PremultiplyAlpha, METH_VARARGS | METH_KEYWORDS,
+      "PremultiplyAlpha($module, size, src_format, src, dst_format, src_pitch=0, dst_pitch=0)\n--\n\n"
+      "Return a copy of the src pixels with colour multiplied by alpha.\n"
+      "\n"
+      "Arguments and errors are as for ConvertPixels(). SDL implements\n"
+      "this only for SDL2.PIXELFORMAT_ARGB8888 (source and destination).\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
 #endif
-    { "CalculateGammaRamp",     PySDL_CalculateGammaRamp,     METH_O       },
+    { "CalculateGammaRamp",     PySDL_CalculateGammaRamp,     METH_O,
+      "CalculateGammaRamp($module, gamma, /)\n--\n\n"
+      "Return a gamma ramp for gamma as a tuple of 256 ints.\n"
+      "\n"
+      "Pass it (once per channel) to Window.SetWindowGammaRamp(). 1.0 is\n"
+      "the identity ramp; a negative gamma raises ValueError." },
 #if SDL_VERSION_ATLEAST(2,0,8)
-    { "SetYUVConversionMode",   PySDL_SetYUVConversionMode,   METH_O       },
-    { "GetYUVConversionMode",   PySDL_GetYUVConversionMode,   METH_NOARGS  },
-    { "GetYUVConversionModeForResolution", PySDL_GetYUVConversionModeForResolution, METH_VARARGS },
+    { "SetYUVConversionMode",   PySDL_SetYUVConversionMode,   METH_O,
+      "SetYUVConversionMode($module, mode, /)\n--\n\n"
+      "Set the YUV conversion mode, an SDL2.YUV_CONVERSION_* value.\n"
+      "\n"
+      "Requires SDL >= 2.0.8." },
+    { "GetYUVConversionMode",   PySDL_GetYUVConversionMode,   METH_NOARGS,
+      "GetYUVConversionMode($module, /)\n--\n\n"
+      "Return the YUV conversion mode, an SDL2.YUV_CONVERSION_* value.\n"
+      "\n"
+      "Requires SDL >= 2.0.8." },
+    { "GetYUVConversionModeForResolution", PySDL_GetYUVConversionModeForResolution, METH_VARARGS,
+      "GetYUVConversionModeForResolution($module, w, h, /)\n--\n\n"
+      "Return the YUV conversion mode SDL uses for a w x h image.\n"
+      "\n"
+      "SDL2.YUV_CONVERSION_AUTOMATIC resolves to BT601 or BT709 by size.\n"
+      "\n"
+      "Requires SDL >= 2.0.8." },
 #endif
 
 
-    { "CreateSoftwareRenderer", PySDL_CreateSoftwareRenderer, METH_O       },
-    { "ComposeCustomBlendMode", PySDL_ComposeCustomBlendMode, METH_VARARGS },
+    { "CreateSoftwareRenderer", PySDL_CreateSoftwareRenderer, METH_O,
+      "CreateSoftwareRenderer($module, surface, /)\n--\n\n"
+      "Return a new software Renderer that draws into surface.\n"
+      "\n"
+      "surface must be a Surface (TypeError otherwise). The Renderer does\n"
+      "not keep surface alive: hold a reference to it while drawing." },
+    { "ComposeCustomBlendMode", PySDL_ComposeCustomBlendMode, METH_VARARGS,
+      "ComposeCustomBlendMode($module, src_color_factor, dst_color_factor, color_operation, src_alpha_factor, dst_alpha_factor, alpha_operation, /)\n--\n\n"
+      "Return a custom blend mode built from factors and operations.\n"
+      "\n"
+      "Factors are SDL2.BLENDFACTOR_* values and operations\n"
+      "SDL2.BLENDOPERATION_* values. Pass the result to SetBlendMode() or\n"
+      "SetRenderDrawBlendMode(); a renderer that can't do it raises there." },
 
-    { "GetCPUCount",           PySDL_GetCPUCount,           METH_NOARGS  },
-    { "GetCPUCacheLineSize",   PySDL_GetCPUCacheLineSize,   METH_NOARGS  },
-    { "Has3DNow",              PySDL_Has3DNow,              METH_NOARGS  },
-    { "HasAVX",                PySDL_HasAVX,                METH_NOARGS  },
-    { "HasAVX2",               PySDL_HasAVX2,               METH_NOARGS  },
-    { "HasAltiVec",            PySDL_HasAltiVec,            METH_NOARGS  },
-    { "HasMMX",                PySDL_HasMMX,                METH_NOARGS  },
-    { "HasSSE",                PySDL_HasSSE,                METH_NOARGS  },
-    { "HasSSE2",               PySDL_HasSSE2,               METH_NOARGS  },
-    { "HasSSE3",               PySDL_HasSSE3,               METH_NOARGS  },
-    { "HasSSE41",              PySDL_HasSSE41,              METH_NOARGS  },
-    { "HasSSE42",              PySDL_HasSSE42,              METH_NOARGS  },
-    { "HasAVX512F",            PySDL_HasAVX512F,            METH_NOARGS  },
-    { "HasNEON",               PySDL_HasNEON,               METH_NOARGS  },
+    { "GetCPUCount",           PySDL_GetCPUCount,           METH_NOARGS,
+      "GetCPUCount($module, /)\n--\n\n"
+      "Return the number of logical CPU cores." },
+    { "GetCPUCacheLineSize",   PySDL_GetCPUCacheLineSize,   METH_NOARGS,
+      "GetCPUCacheLineSize($module, /)\n--\n\n"
+      "Return the CPU's L1 cache line size in bytes." },
+    { "Has3DNow",              PySDL_Has3DNow,              METH_NOARGS,
+      "Has3DNow($module, /)\n--\n\n"
+      "Return True if the CPU has 3DNow! instructions." },
+    { "HasAVX",                PySDL_HasAVX,                METH_NOARGS,
+      "HasAVX($module, /)\n--\n\n"
+      "Return True if the CPU has AVX instructions." },
+    { "HasAVX2",               PySDL_HasAVX2,               METH_NOARGS,
+      "HasAVX2($module, /)\n--\n\n"
+      "Return True if the CPU has AVX2 instructions." },
+    { "HasAltiVec",            PySDL_HasAltiVec,            METH_NOARGS,
+      "HasAltiVec($module, /)\n--\n\n"
+      "Return True if the CPU has AltiVec instructions." },
+    { "HasMMX",                PySDL_HasMMX,                METH_NOARGS,
+      "HasMMX($module, /)\n--\n\n"
+      "Return True if the CPU has MMX instructions." },
+    { "HasSSE",                PySDL_HasSSE,                METH_NOARGS,
+      "HasSSE($module, /)\n--\n\n"
+      "Return True if the CPU has SSE instructions." },
+    { "HasSSE2",               PySDL_HasSSE2,               METH_NOARGS,
+      "HasSSE2($module, /)\n--\n\n"
+      "Return True if the CPU has SSE2 instructions." },
+    { "HasSSE3",               PySDL_HasSSE3,               METH_NOARGS,
+      "HasSSE3($module, /)\n--\n\n"
+      "Return True if the CPU has SSE3 instructions." },
+    { "HasSSE41",              PySDL_HasSSE41,              METH_NOARGS,
+      "HasSSE41($module, /)\n--\n\n"
+      "Return True if the CPU has SSE4.1 instructions." },
+    { "HasSSE42",              PySDL_HasSSE42,              METH_NOARGS,
+      "HasSSE42($module, /)\n--\n\n"
+      "Return True if the CPU has SSE4.2 instructions." },
+    { "HasAVX512F",            PySDL_HasAVX512F,            METH_NOARGS,
+      "HasAVX512F($module, /)\n--\n\n"
+      "Return True if the CPU has AVX-512F instructions." },
+    { "HasNEON",               PySDL_HasNEON,               METH_NOARGS,
+      "HasNEON($module, /)\n--\n\n"
+      "Return True if the CPU has ARM NEON instructions." },
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "HasARMSIMD",            PySDL_HasARMSIMD,            METH_NOARGS  },
+    { "HasARMSIMD",            PySDL_HasARMSIMD,            METH_NOARGS,
+      "HasARMSIMD($module, /)\n--\n\n"
+      "Return True if the CPU has ARM SIMD (ARMv6) instructions.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "HasLSX",                PySDL_HasLSX,                METH_NOARGS  },
-    { "HasLASX",               PySDL_HasLASX,               METH_NOARGS  },
+    { "HasLSX",                PySDL_HasLSX,                METH_NOARGS,
+      "HasLSX($module, /)\n--\n\n"
+      "Return True if the CPU has LoongArch LSX instructions.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "HasLASX",               PySDL_HasLASX,               METH_NOARGS,
+      "HasLASX($module, /)\n--\n\n"
+      "Return True if the CPU has LoongArch LASX instructions.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
-    { "HasRDTSC",              PySDL_HasRDTSC,              METH_NOARGS  },
+    { "HasRDTSC",              PySDL_HasRDTSC,              METH_NOARGS,
+      "HasRDTSC($module, /)\n--\n\n"
+      "Return True if the CPU has the RDTSC instruction." },
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "GetErrorMsg",           PySDL_GetErrorMsg,           METH_NOARGS  },
+    { "GetErrorMsg",           PySDL_GetErrorMsg,           METH_NOARGS,
+      "GetErrorMsg($module, /)\n--\n\n"
+      "Return SDL's last error message, like GetError().\n"
+      "\n"
+      "The message is cut to 1023 bytes.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
-    { "GetSystemRAM",          PySDL_GetSystemRAM,          METH_NOARGS  },
+    { "GetSystemRAM",          PySDL_GetSystemRAM,          METH_NOARGS,
+      "GetSystemRAM($module, /)\n--\n\n"
+      "Return the amount of system RAM in MiB." },
 #if SDL_VERSION_ATLEAST(2,0,10)
-    { "SIMDGetAlignment",      PySDL_SIMDGetAlignment,      METH_NOARGS  },
+    { "SIMDGetAlignment",      PySDL_SIMDGetAlignment,      METH_NOARGS,
+      "SIMDGetAlignment($module, /)\n--\n\n"
+      "Return the memory alignment, in bytes, that SDL's SIMD code needs.\n"
+      "\n"
+      "Requires SDL >= 2.0.10." },
 #endif
-    { "GetPowerInfo",          PySDL_GetPowerInfo,          METH_NOARGS  },
+    { "GetPowerInfo",          PySDL_GetPowerInfo,          METH_NOARGS,
+      "GetPowerInfo($module, /)\n--\n\n"
+      "Return the battery state as (state, seconds, percent).\n"
+      "\n"
+      "state is an SDL2.POWERSTATE_* value. seconds (of battery life left)\n"
+      "and percent are -1 when unknown." },
 
-    { "GetNumVideoDisplays",   PySDL_GetNumVideoDisplays,   METH_NOARGS  },
-    { "GetDisplayMode",        PySDL_GetDisplayMode,        METH_VARARGS },
-    { "GetDesktopDisplayMode", PySDL_GetDesktopDisplayMode, METH_O       },
-    { "GetCurrentDisplayMode", PySDL_GetCurrentDisplayMode, METH_O       },
-    { "GetDisplayBounds",      PySDL_GetDisplayBounds,      METH_O       },
-    { "GetDisplayDPI",         PySDL_GetDisplayDPI,         METH_O       },
+    { "GetNumVideoDisplays",   PySDL_GetNumVideoDisplays,   METH_NOARGS,
+      "GetNumVideoDisplays($module, /)\n--\n\n"
+      "Return the number of displays." },
+    { "GetDisplayMode",        PySDL_GetDisplayMode,        METH_VARARGS,
+      "GetDisplayMode($module, display_index, mode_index=0, /)\n--\n\n"
+      "Return one of a display's modes as (format, w, h, refresh_rate).\n"
+      "\n"
+      "mode_index runs from 0 to GetNumDisplayModes(display_index) - 1,\n"
+      "largest mode first. format is an SDL2.PIXELFORMAT_* value." },
+    { "GetDesktopDisplayMode", PySDL_GetDesktopDisplayMode, METH_O,
+      "GetDesktopDisplayMode($module, display_index, /)\n--\n\n"
+      "Return a display's desktop mode as (format, w, h, refresh_rate).\n"
+      "\n"
+      "This is the mode before any fullscreen window changed it." },
+    { "GetCurrentDisplayMode", PySDL_GetCurrentDisplayMode, METH_O,
+      "GetCurrentDisplayMode($module, display_index, /)\n--\n\n"
+      "Return a display's current mode as (format, w, h, refresh_rate)." },
+    { "GetDisplayBounds",      PySDL_GetDisplayBounds,      METH_O,
+      "GetDisplayBounds($module, display_index, /)\n--\n\n"
+      "Return a display's area of the desktop as (x, y, w, h)." },
+    { "GetDisplayDPI",         PySDL_GetDisplayDPI,         METH_O,
+      "GetDisplayDPI($module, display_index, /)\n--\n\n"
+      "Return a display's DPI as (ddpi, hdpi, vdpi) floats.\n"
+      "\n"
+      "ddpi is the diagonal, hdpi the horizontal and vdpi the vertical DPI." },
 
-    { "GL_SetAttribute",       PySDL_GL_SetAttribute,       METH_VARARGS },
-    { "GL_GetAttribute",       PySDL_GL_GetAttribute,       METH_O       },
-    { "GL_ResetAttributes",    PySDL_GL_ResetAttributes,    METH_NOARGS  },
-    { "GL_ExtensionSupported", PySDL_GL_ExtensionSupported, METH_O       },
-    { "GL_SetSwapInterval",    PySDL_GL_SetSwapInterval,    METH_O       },
-    { "GL_GetSwapInterval",    PySDL_GL_GetSwapInterval,    METH_NOARGS  },
+    { "GL_SetAttribute",       PySDL_GL_SetAttribute,       METH_VARARGS,
+      "GL_SetAttribute($module, attr, value, /)\n--\n\n"
+      "Set an OpenGL attribute (an SDL2.GL_* value) to value.\n"
+      "\n"
+      "Attributes apply to OpenGL windows and contexts created afterwards." },
+    { "GL_GetAttribute",       PySDL_GL_GetAttribute,       METH_O,
+      "GL_GetAttribute($module, attr, /)\n--\n\n"
+      "Return the value of an OpenGL attribute (an SDL2.GL_* value)." },
+    { "GL_ResetAttributes",    PySDL_GL_ResetAttributes,    METH_NOARGS,
+      "GL_ResetAttributes($module, /)\n--\n\n"
+      "Reset every OpenGL attribute to its default." },
+    { "GL_ExtensionSupported", PySDL_GL_ExtensionSupported, METH_O,
+      "GL_ExtensionSupported($module, extension, /)\n--\n\n"
+      "Return True if the current OpenGL context supports extension.\n"
+      "\n"
+      "extension must be bytes, e.g. b\"GL_ARB_vertex_buffer_object\"; a str\n"
+      "raises TypeError." },
+    { "GL_SetSwapInterval",    PySDL_GL_SetSwapInterval,    METH_O,
+      "GL_SetSwapInterval($module, interval, /)\n--\n\n"
+      "Set the swap interval of the current OpenGL context.\n"
+      "\n"
+      "0 swaps immediately, 1 waits for the vertical retrace and -1 uses\n"
+      "adaptive vsync." },
+    { "GL_GetSwapInterval",    PySDL_GL_GetSwapInterval,    METH_NOARGS,
+      "GL_GetSwapInterval($module, /)\n--\n\n"
+      "Return the swap interval of the current OpenGL context.\n"
+      "\n"
+      "Returns 0 when there is no current context." },
 
-    { "GetNumRenderDrivers",   PySDL_GetNumRenderDrivers,   METH_NOARGS  },
-    { "GetRenderDriverInfo",   PySDL_GetRenderDriverInfo,   METH_O       },
+    { "GetNumRenderDrivers",   PySDL_GetNumRenderDrivers,   METH_NOARGS,
+      "GetNumRenderDrivers($module, /)\n--\n\n"
+      "Return the number of 2D render drivers compiled into SDL." },
+    { "GetRenderDriverInfo",   PySDL_GetRenderDriverInfo,   METH_O,
+      "GetRenderDriverInfo($module, index, /)\n--\n\n"
+      "Return information about render driver index.\n"
+      "\n"
+      "Returns (name, flags, texture_formats, max_texture_width,\n"
+      "max_texture_height): flags are SDL2.RENDERER_* bits and\n"
+      "texture_formats is a list of SDL2.PIXELFORMAT_* values." },
 
-    { "GetNumAudioDevices",    PySDL_GetNumAudioDevices,    METH_VARARGS },
-    { "GetAudioDeviceName",    PySDL_GetAudioDeviceName,    METH_VARARGS },
+    { "GetNumAudioDevices",    PySDL_GetNumAudioDevices,    METH_VARARGS,
+      "GetNumAudioDevices($module, iscapture=False, /)\n--\n\n"
+      "Return the number of playback (or, with iscapture, capture) devices.\n"
+      "\n"
+      "-1 means SDL can't list the devices; the default device may still\n"
+      "open." },
+    { "GetAudioDeviceName",    PySDL_GetAudioDeviceName,    METH_VARARGS,
+      "GetAudioDeviceName($module, index, iscapture=False, /)\n--\n\n"
+      "Return the name of playback (or capture) device index.\n"
+      "\n"
+      "index runs from 0 to GetNumAudioDevices(iscapture) - 1." },
 
-    { "Delay",                    PySDL_Delay,                    METH_O       },
+    { "Delay",                    PySDL_Delay,                    METH_O,
+      "Delay($module, ms, /)\n--\n\n"
+      "Wait ms milliseconds, with the GIL released." },
 #if SDL_VERSION_ATLEAST(2,0,18)
-    { "GetTicks64",               PySDL_GetTicks64,               METH_NOARGS  },
+    { "GetTicks64",               PySDL_GetTicks64,               METH_NOARGS,
+      "GetTicks64($module, /)\n--\n\n"
+      "Return the milliseconds since SDL was initialised, as a 64-bit count.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
 #endif
-    { "GetPerformanceCounter",    PySDL_GetPerformanceCounter,    METH_NOARGS  },
-    { "GetPerformanceFrequency",  PySDL_GetPerformanceFrequency,  METH_NOARGS  },
-    { "GetVersion",               PySDL_GetVersion,               METH_NOARGS  },
-    { "GetRevision",              PySDL_GetRevision,              METH_NOARGS  },
-    { "SetError",                 PySDL_SetError,                 METH_O       },
-    { "ClearError",               PySDL_ClearError,               METH_NOARGS  },
-    { "GetBasePath",              PySDL_GetBasePath,              METH_NOARGS  },
-    { "GetPrefPath",              PySDL_GetPrefPath,              METH_VARARGS },
-    { "EnableScreenSaver",        PySDL_EnableScreenSaver,        METH_NOARGS  },
-    { "DisableScreenSaver",       PySDL_DisableScreenSaver,       METH_NOARGS  },
-    { "IsScreenSaverEnabled",     PySDL_IsScreenSaverEnabled,     METH_NOARGS  },
-    { "GetClipboardText",         PySDL_GetClipboardText,         METH_NOARGS  },
-    { "SetClipboardText",         PySDL_SetClipboardText,         METH_O       },
-    { "HasClipboardText",         PySDL_HasClipboardText,         METH_NOARGS  },
+    { "GetPerformanceCounter",    PySDL_GetPerformanceCounter,    METH_NOARGS,
+      "GetPerformanceCounter($module, /)\n--\n\n"
+      "Return the current value of the high-resolution counter.\n"
+      "\n"
+      "Divide a difference by GetPerformanceFrequency() to get seconds." },
+    { "GetPerformanceFrequency",  PySDL_GetPerformanceFrequency,  METH_NOARGS,
+      "GetPerformanceFrequency($module, /)\n--\n\n"
+      "Return the high-resolution counter's ticks per second." },
+    { "GetVersion",               PySDL_GetVersion,               METH_NOARGS,
+      "GetVersion($module, /)\n--\n\n"
+      "Return the version of the SDL library in use as (major, minor, patch).\n"
+      "\n"
+      "Version() gives the version this module was compiled against." },
+    { "GetRevision",              PySDL_GetRevision,              METH_NOARGS,
+      "GetRevision($module, /)\n--\n\n"
+      "Return the source revision string of the SDL library in use." },
+    { "SetError",                 PySDL_SetError,                 METH_O,
+      "SetError($module, message, /)\n--\n\n"
+      "Set SDL's error message (a str), as GetError() returns it." },
+    { "ClearError",               PySDL_ClearError,               METH_NOARGS,
+      "ClearError($module, /)\n--\n\n"
+      "Clear SDL's error message." },
+    { "GetBasePath",              PySDL_GetBasePath,              METH_NOARGS,
+      "GetBasePath($module, /)\n--\n\n"
+      "Return the application's directory, ending in a path separator." },
+    { "GetPrefPath",              PySDL_GetPrefPath,              METH_VARARGS,
+      "GetPrefPath($module, org, app, /)\n--\n\n"
+      "Return a per-user writable directory for app, creating it if needed.\n"
+      "\n"
+      "The path depends on org and app and ends in a path separator." },
+    { "EnableScreenSaver",        PySDL_EnableScreenSaver,        METH_NOARGS,
+      "EnableScreenSaver($module, /)\n--\n\n"
+      "Allow the screen saver to start." },
+    { "DisableScreenSaver",       PySDL_DisableScreenSaver,       METH_NOARGS,
+      "DisableScreenSaver($module, /)\n--\n\n"
+      "Keep the screen saver from starting." },
+    { "IsScreenSaverEnabled",     PySDL_IsScreenSaverEnabled,     METH_NOARGS,
+      "IsScreenSaverEnabled($module, /)\n--\n\n"
+      "Return True if the screen saver is allowed to start." },
+    { "GetClipboardText",         PySDL_GetClipboardText,         METH_NOARGS,
+      "GetClipboardText($module, /)\n--\n\n"
+      "Return the clipboard text, or \"\" if there is none." },
+    { "SetClipboardText",         PySDL_SetClipboardText,         METH_O,
+      "SetClipboardText($module, text, /)\n--\n\n"
+      "Put text (a str) on the clipboard." },
+    { "HasClipboardText",         PySDL_HasClipboardText,         METH_NOARGS,
+      "HasClipboardText($module, /)\n--\n\n"
+      "Return True if the clipboard holds non-empty text." },
 #if SDL_VERSION_ATLEAST(2,26,0)
-    { "GetPrimarySelectionText",  PySDL_GetPrimarySelectionText,  METH_NOARGS  },
-    { "SetPrimarySelectionText",  PySDL_SetPrimarySelectionText,  METH_O       },
-    { "HasPrimarySelectionText",  PySDL_HasPrimarySelectionText,  METH_NOARGS  },
+    { "GetPrimarySelectionText",  PySDL_GetPrimarySelectionText,  METH_NOARGS,
+      "GetPrimarySelectionText($module, /)\n--\n\n"
+      "Return the primary selection text, or \"\" if there is none.\n"
+      "\n"
+      "The primary selection is the X11 / Wayland middle-click buffer.\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
+    { "SetPrimarySelectionText",  PySDL_SetPrimarySelectionText,  METH_O,
+      "SetPrimarySelectionText($module, text, /)\n--\n\n"
+      "Set the primary selection text (a str).\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
+    { "HasPrimarySelectionText",  PySDL_HasPrimarySelectionText,  METH_NOARGS,
+      "HasPrimarySelectionText($module, /)\n--\n\n"
+      "Return True if the primary selection holds non-empty text.\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
 #endif
 
     { NULL }
@@ -233,7 +534,25 @@ static PyMethodDef pysdl_PyMethodDefs[] = {
 static PyModuleDef pysdl_module = {
     PyModuleDef_HEAD_INIT,
     "SDL2",
-    NULL,
+    "Python bindings for SDL2.\n"
+    "\n"
+    "Wraps SDL2 and SDL2_image, plus SDL2_ttf (Font, TTF_*) and SDL2_mixer\n"
+    "(Chunk, Music, Mix_*) when the module was built with them. Names drop\n"
+    "the SDL_ prefix: SDL_GetPlatform is SDL2.GetPlatform(), and a function\n"
+    "whose first argument is an SDL object is a method of its wrapper\n"
+    "(SDL_RenderPresent is Renderer.Present()). Constants drop the prefix\n"
+    "too (SDL2.INIT_VIDEO).\n"
+    "\n"
+    "A failing SDL call raises SDL2.error carrying SDL_GetError().\n"
+    "\n"
+    "Rects are (x, y, w, h) tuples, points (x, y) and colours (r, g, b[, a]),\n"
+    "with alpha 255 when omitted; lists work too. Loaders take a path (str\n"
+    "or os.PathLike) or the file's contents as bytes.\n"
+    "\n"
+    "Events come from PollEvent() as (type, data) tuples: type is an event\n"
+    "constant such as SDL2.QUIT and data a tuple of the event's fields (a\n"
+    "str for SDL2.TEXTINPUT, None for SDL2.QUIT). PollEvent() returns None\n"
+    "when the queue is empty.",
     -1,
     pysdl_PyMethodDefs
 };
@@ -246,7 +565,8 @@ PyMODINIT_FUNC PyInit_SDL2(void) {
         return NULL;
     }
 
-    pysdl_Error = PyErr_NewException("SDL2.error", NULL, NULL);
+    pysdl_Error = PyErr_NewExceptionWithDoc("SDL2.error",
+        "Raised when an SDL call fails; the message is SDL_GetError().", NULL, NULL);
     Py_INCREF(pysdl_Error);
     PyModule_AddObject(module, "error", pysdl_Error);
 

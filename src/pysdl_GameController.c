@@ -60,61 +60,252 @@ static PyObject * PySDL_GameController_GetSteamHandle (PySDL_GameController*, Py
 static PyObject * PySDL_GameController_Close          (PySDL_GameController*, PyObject*);
 
 static PyMethodDef PySDL_GameController_methods[] = {
-    { "Name",           (PyCFunction)PySDL_GameController_Name,           METH_NOARGS },
-    { "Attached",       (PyCFunction)PySDL_GameController_Attached,       METH_NOARGS },
-    { "GetAxis",        (PyCFunction)PySDL_GameController_GetAxis,        METH_O      },
-    { "GetButton",      (PyCFunction)PySDL_GameController_GetButton,      METH_O      },
-    { "Mapping",        (PyCFunction)PySDL_GameController_Mapping,        METH_NOARGS },
-    { "GetJoystick",    (PyCFunction)PySDL_GameController_GetJoystick,    METH_NOARGS },
-    { "GetBindForAxis",   (PyCFunction)PySDL_GameController_GetBindForAxis,   METH_O },
-    { "GetBindForButton", (PyCFunction)PySDL_GameController_GetBindForButton, METH_O },
-    { "Rumble",         (PyCFunction)PySDL_GameController_Rumble,         METH_VARARGS },
-    { "GetVendor",         (PyCFunction)PySDL_GameController_GetVendor,         METH_NOARGS },
-    { "GetProduct",        (PyCFunction)PySDL_GameController_GetProduct,        METH_NOARGS },
-    { "GetProductVersion", (PyCFunction)PySDL_GameController_GetProductVersion, METH_NOARGS },
+    { "Name",           (PyCFunction)PySDL_GameController_Name,           METH_NOARGS,
+      "Name($self, /)\n--\n\n"
+      "Return the controller's name, or '' if it has none." },
+    { "Attached",       (PyCFunction)PySDL_GameController_Attached,       METH_NOARGS,
+      "Attached($self, /)\n--\n\n"
+      "Return True if the controller is still connected.\n"
+      "\n"
+      "False, not an exception, once it is closed." },
+    { "GetAxis",        (PyCFunction)PySDL_GameController_GetAxis,        METH_O,
+      "GetAxis($self, axis, /)\n--\n\n"
+      "Return the position of an SDL2.CONTROLLER_AXIS_* axis.\n"
+      "\n"
+      "Sticks give -32768 to 32767, triggers 0 to 32767." },
+    { "GetButton",      (PyCFunction)PySDL_GameController_GetButton,      METH_O,
+      "GetButton($self, button, /)\n--\n\n"
+      "Return True if an SDL2.CONTROLLER_BUTTON_* button is pressed." },
+    { "Mapping",        (PyCFunction)PySDL_GameController_Mapping,        METH_NOARGS,
+      "Mapping($self, /)\n--\n\n"
+      "Return the controller's mapping string, or None if it has none." },
+    { "GetJoystick",    (PyCFunction)PySDL_GameController_GetJoystick,    METH_NOARGS,
+      "GetJoystick($self, /)\n--\n\n"
+      "Return a Joystick for the controller's device, or None if the device\n"
+      "is no longer attached.\n"
+      "\n"
+      "The device is opened again, so the Joystick is an owned handle that\n"
+      "stays valid after the controller is closed." },
+    { "GetBindForAxis",   (PyCFunction)PySDL_GameController_GetBindForAxis,   METH_O,
+      "GetBindForAxis($self, axis, /)\n--\n\n"
+      "Return what an SDL2.CONTROLLER_AXIS_* axis is bound to on the joystick.\n"
+      "\n"
+      "None if unbound, else (SDL2.CONTROLLER_BINDTYPE_BUTTON, button),\n"
+      "(SDL2.CONTROLLER_BINDTYPE_AXIS, axis) or\n"
+      "(SDL2.CONTROLLER_BINDTYPE_HAT, hat, hat_mask)." },
+    { "GetBindForButton", (PyCFunction)PySDL_GameController_GetBindForButton, METH_O,
+      "GetBindForButton($self, button, /)\n--\n\n"
+      "Return what an SDL2.CONTROLLER_BUTTON_* button is bound to on the\n"
+      "joystick.\n"
+      "\n"
+      "None if unbound, else (SDL2.CONTROLLER_BINDTYPE_BUTTON, button),\n"
+      "(SDL2.CONTROLLER_BINDTYPE_AXIS, axis) or\n"
+      "(SDL2.CONTROLLER_BINDTYPE_HAT, hat, hat_mask)." },
+    { "Rumble",         (PyCFunction)PySDL_GameController_Rumble,         METH_VARARGS,
+      "Rumble($self, low_frequency, high_frequency, duration_ms, /)\n--\n\n"
+      "Start a rumble effect; return True if the controller took it.\n"
+      "\n"
+      "Intensities are 0 to 65535. Each call replaces the running effect;\n"
+      "intensities of 0 stop it. Returns False, not an exception, when the\n"
+      "controller can't rumble." },
+    { "GetVendor",         (PyCFunction)PySDL_GameController_GetVendor,         METH_NOARGS,
+      "GetVendor($self, /)\n--\n\n"
+      "Return the USB vendor id, or 0 if unknown." },
+    { "GetProduct",        (PyCFunction)PySDL_GameController_GetProduct,        METH_NOARGS,
+      "GetProduct($self, /)\n--\n\n"
+      "Return the USB product id, or 0 if unknown." },
+    { "GetProductVersion", (PyCFunction)PySDL_GameController_GetProductVersion, METH_NOARGS,
+      "GetProductVersion($self, /)\n--\n\n"
+      "Return the product version, or 0 if unknown." },
 #if SDL_VERSION_ATLEAST(2,0,9)
-    { "GetPlayerIndex", (PyCFunction)PySDL_GameController_GetPlayerIndex, METH_NOARGS },
+    { "GetPlayerIndex", (PyCFunction)PySDL_GameController_GetPlayerIndex, METH_NOARGS,
+      "GetPlayerIndex($self, /)\n--\n\n"
+      "Return the player index, or -1 if none is set.\n"
+      "\n"
+      "Requires SDL >= 2.0.9." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "SetPlayerIndex", (PyCFunction)PySDL_GameController_SetPlayerIndex, METH_O      },
-    { "GetType",        (PyCFunction)PySDL_GameController_GetType,        METH_NOARGS },
+    { "SetPlayerIndex", (PyCFunction)PySDL_GameController_SetPlayerIndex, METH_O,
+      "SetPlayerIndex($self, player_index, /)\n--\n\n"
+      "Set the player index; -1 clears it.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
+    { "GetType",        (PyCFunction)PySDL_GameController_GetType,        METH_NOARGS,
+      "GetType($self, /)\n--\n\n"
+      "Return the controller type as an SDL2.CONTROLLER_TYPE_* value.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "RumbleTriggers", (PyCFunction)PySDL_GameController_RumbleTriggers, METH_VARARGS },
-    { "SetLED",         (PyCFunction)PySDL_GameController_SetLED,         METH_VARARGS },
-    { "HasLED",         (PyCFunction)PySDL_GameController_HasLED,         METH_NOARGS },
-    { "HasAxis",        (PyCFunction)PySDL_GameController_HasAxis,        METH_O      },
-    { "HasButton",      (PyCFunction)PySDL_GameController_HasButton,      METH_O      },
-    { "GetSerial",      (PyCFunction)PySDL_GameController_GetSerial,      METH_NOARGS },
-    { "HasSensor",        (PyCFunction)PySDL_GameController_HasSensor,        METH_O       },
-    { "SetSensorEnabled", (PyCFunction)PySDL_GameController_SetSensorEnabled, METH_VARARGS },
-    { "IsSensorEnabled",  (PyCFunction)PySDL_GameController_IsSensorEnabled,  METH_O       },
-    { "GetSensorData",    (PyCFunction)PySDL_GameController_GetSensorData,    METH_VARARGS | METH_KEYWORDS },
-    { "GetNumTouchpads",       (PyCFunction)PySDL_GameController_GetNumTouchpads,       METH_NOARGS  },
-    { "GetNumTouchpadFingers", (PyCFunction)PySDL_GameController_GetNumTouchpadFingers, METH_O       },
-    { "GetTouchpadFinger",     (PyCFunction)PySDL_GameController_GetTouchpadFinger,     METH_VARARGS },
+    { "RumbleTriggers", (PyCFunction)PySDL_GameController_RumbleTriggers, METH_VARARGS,
+      "RumbleTriggers($self, left_rumble, right_rumble, duration_ms, /)\n--\n\n"
+      "Start a trigger rumble effect; return True if the controller took it.\n"
+      "\n"
+      "Intensities are 0 to 65535. Each call replaces the running effect;\n"
+      "intensities of 0 stop it. Returns False, not an exception, when the\n"
+      "triggers can't rumble.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "SetLED",         (PyCFunction)PySDL_GameController_SetLED,         METH_VARARGS,
+      "SetLED($self, red, green, blue, /)\n--\n\n"
+      "Set the LED colour (each component 0 to 255); return True on success.\n"
+      "\n"
+      "Returns False, not an exception, when there is no settable LED.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "HasLED",         (PyCFunction)PySDL_GameController_HasLED,         METH_NOARGS,
+      "HasLED($self, /)\n--\n\n"
+      "Return True if the controller has an LED SetLED() can change.\n"
+      "\n"
+      "False, not an exception, once it is closed.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "HasAxis",        (PyCFunction)PySDL_GameController_HasAxis,        METH_O,
+      "HasAxis($self, axis, /)\n--\n\n"
+      "Return True if the controller has an SDL2.CONTROLLER_AXIS_* axis.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "HasButton",      (PyCFunction)PySDL_GameController_HasButton,      METH_O,
+      "HasButton($self, button, /)\n--\n\n"
+      "Return True if the controller has an SDL2.CONTROLLER_BUTTON_* button.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "GetSerial",      (PyCFunction)PySDL_GameController_GetSerial,      METH_NOARGS,
+      "GetSerial($self, /)\n--\n\n"
+      "Return the serial number, or None if unavailable.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "HasSensor",        (PyCFunction)PySDL_GameController_HasSensor,        METH_O,
+      "HasSensor($self, type, /)\n--\n\n"
+      "Return True if the controller has an SDL2.SENSOR_* sensor.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "SetSensorEnabled", (PyCFunction)PySDL_GameController_SetSensorEnabled, METH_VARARGS,
+      "SetSensorEnabled($self, type, enabled, /)\n--\n\n"
+      "Turn reporting of an SDL2.SENSOR_* sensor on or off.\n"
+      "\n"
+      "enabled is taken for its truth value.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "IsSensorEnabled",  (PyCFunction)PySDL_GameController_IsSensorEnabled,  METH_O,
+      "IsSensorEnabled($self, type, /)\n--\n\n"
+      "Return True if reporting of an SDL2.SENSOR_* sensor is on.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "GetSensorData",    (PyCFunction)PySDL_GameController_GetSensorData,    METH_VARARGS | METH_KEYWORDS,
+      "GetSensorData($self, type, count=3)\n--\n\n"
+      "Return the latest reading of an SDL2.SENSOR_* sensor as a tuple of\n"
+      "count floats.\n"
+      "\n"
+      "count is 1 to 16 (ValueError otherwise); accelerometer and gyro give\n"
+      "3 values. Readings only update while the sensor is enabled (see\n"
+      "SetSensorEnabled()).\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "GetNumTouchpads",       (PyCFunction)PySDL_GameController_GetNumTouchpads,       METH_NOARGS,
+      "GetNumTouchpads($self, /)\n--\n\n"
+      "Return the number of touchpads.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "GetNumTouchpadFingers", (PyCFunction)PySDL_GameController_GetNumTouchpadFingers, METH_O,
+      "GetNumTouchpadFingers($self, touchpad, /)\n--\n\n"
+      "Return how many fingers a touchpad tracks at once.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "GetTouchpadFinger",     (PyCFunction)PySDL_GameController_GetTouchpadFinger,     METH_VARARGS,
+      "GetTouchpadFinger($self, touchpad, finger, /)\n--\n\n"
+      "Return (state, x, y, pressure) for a finger slot on a touchpad.\n"
+      "\n"
+      "state is 1 while the finger is down, else 0; x and y are normalised\n"
+      "to 0.0 to 1.0.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,16)
-    { "GetSensorDataRate", (PyCFunction)PySDL_GameController_GetSensorDataRate, METH_O },
-    { "SendEffect",     (PyCFunction)PySDL_GameController_SendEffect,     METH_O      },
+    { "GetSensorDataRate", (PyCFunction)PySDL_GameController_GetSensorDataRate, METH_O,
+      "GetSensorDataRate($self, type, /)\n--\n\n"
+      "Return an SDL2.SENSOR_* sensor's rate in readings per second, or 0.0\n"
+      "if unknown.\n"
+      "\n"
+      "Requires SDL >= 2.0.16." },
+    { "SendEffect",     (PyCFunction)PySDL_GameController_SendEffect,     METH_O,
+      "SendEffect($self, data, /)\n--\n\n"
+      "Send a device-specific effect packet; return True on success.\n"
+      "\n"
+      "data is any bytes-like object. Returns False, not an exception, when\n"
+      "the controller doesn't take effects.\n"
+      "\n"
+      "Requires SDL >= 2.0.16." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,18)
-    { "HasRumble",         (PyCFunction)PySDL_GameController_HasRumble,         METH_NOARGS },
-    { "HasRumbleTriggers", (PyCFunction)PySDL_GameController_HasRumbleTriggers, METH_NOARGS },
-    { "GetAppleSFSymbolsNameForButton", (PyCFunction)PySDL_GameController_GetAppleSFSymbolsNameForButton, METH_O },
-    { "GetAppleSFSymbolsNameForAxis",   (PyCFunction)PySDL_GameController_GetAppleSFSymbolsNameForAxis,   METH_O },
+    { "HasRumble",         (PyCFunction)PySDL_GameController_HasRumble,         METH_NOARGS,
+      "HasRumble($self, /)\n--\n\n"
+      "Return True if the controller supports Rumble().\n"
+      "\n"
+      "False, not an exception, once it is closed.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "HasRumbleTriggers", (PyCFunction)PySDL_GameController_HasRumbleTriggers, METH_NOARGS,
+      "HasRumbleTriggers($self, /)\n--\n\n"
+      "Return True if the controller supports RumbleTriggers().\n"
+      "\n"
+      "False, not an exception, once it is closed.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "GetAppleSFSymbolsNameForButton", (PyCFunction)PySDL_GameController_GetAppleSFSymbolsNameForButton, METH_O,
+      "GetAppleSFSymbolsNameForButton($self, button, /)\n--\n\n"
+      "Return the SF Symbols name for an SDL2.CONTROLLER_BUTTON_* button's\n"
+      "glyph, or None.\n"
+      "\n"
+      "Apple platforms only; None elsewhere.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "GetAppleSFSymbolsNameForAxis",   (PyCFunction)PySDL_GameController_GetAppleSFSymbolsNameForAxis,   METH_O,
+      "GetAppleSFSymbolsNameForAxis($self, axis, /)\n--\n\n"
+      "Return the SF Symbols name for an SDL2.CONTROLLER_AXIS_* axis's\n"
+      "glyph, or None.\n"
+      "\n"
+      "Apple platforms only; None elsewhere.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "GetFirmwareVersion", (PyCFunction)PySDL_GameController_GetFirmwareVersion, METH_NOARGS },
-    { "Path",           (PyCFunction)PySDL_GameController_Path,           METH_NOARGS },
+    { "GetFirmwareVersion", (PyCFunction)PySDL_GameController_GetFirmwareVersion, METH_NOARGS,
+      "GetFirmwareVersion($self, /)\n--\n\n"
+      "Return the firmware version, or 0 if unknown.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "Path",           (PyCFunction)PySDL_GameController_Path,           METH_NOARGS,
+      "Path($self, /)\n--\n\n"
+      "Return the device's OS-specific path, or None if unavailable.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
 #if SDL_VERSION_ATLEAST(2,26,0)
-    { "GetSensorDataWithTimestamp", (PyCFunction)PySDL_GameController_GetSensorDataWithTimestamp, METH_VARARGS | METH_KEYWORDS },
+    { "GetSensorDataWithTimestamp", (PyCFunction)PySDL_GameController_GetSensorDataWithTimestamp, METH_VARARGS | METH_KEYWORDS,
+      "GetSensorDataWithTimestamp($self, type, count=3)\n--\n\n"
+      "Return (timestamp_us, values) for an SDL2.SENSOR_* sensor's latest\n"
+      "reading.\n"
+      "\n"
+      "values is a tuple of count floats, count 1 to 16 (ValueError\n"
+      "otherwise); timestamp_us is in microseconds.\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
 #endif
 #if SDL_VERSION_ATLEAST(2,30,0)
-    { "GetSteamHandle", (PyCFunction)PySDL_GameController_GetSteamHandle, METH_NOARGS },
+    { "GetSteamHandle", (PyCFunction)PySDL_GameController_GetSteamHandle, METH_NOARGS,
+      "GetSteamHandle($self, /)\n--\n\n"
+      "Return the Steam Input handle, or 0 if Steam isn't driving the\n"
+      "controller.\n"
+      "\n"
+      "Requires SDL >= 2.30.0." },
 #endif
-    { "Close",          (PyCFunction)PySDL_GameController_Close,          METH_NOARGS },
+    { "Close",          (PyCFunction)PySDL_GameController_Close,          METH_NOARGS,
+      "Close($self, /)\n--\n\n"
+      "Close the controller. Safe to call more than once.\n"
+      "\n"
+      "Other methods then raise SDL2.error, except Attached(), HasLED(),\n"
+      "HasRumble() and HasRumbleTriggers(), which return False." },
     { NULL }
 };
 
@@ -124,7 +315,16 @@ PyTypeObject PySDL_GameController_Type = {
     .tp_basicsize = sizeof(PySDL_GameController),
     .tp_dealloc   = (destructor)PySDL_GameController_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.GameController(device_index)",
+    .tp_doc       = "GameController(device_index, /)\n--\n\n"
+                    "Open the joystick at device_index as a game controller.\n"
+                    "\n"
+                    "device_index is 0 to NumJoysticks() - 1, for a device\n"
+                    "IsGameController() accepts. An owned handle: Close() or dropping\n"
+                    "the object closes it. SDL counts opens, so several handles to one\n"
+                    "device (see GameControllerFromInstanceID(), GetJoystick()) are\n"
+                    "independent. Once closed, methods raise SDL2.error, except\n"
+                    "Attached(), HasLED(), HasRumble() and HasRumbleTriggers(), which\n"
+                    "return False.",
     .tp_methods   = PySDL_GameController_methods,
     .tp_init      = (initproc)PySDL_GameController_Type_init,
     .tp_new       = PyType_GenericNew
@@ -713,29 +913,102 @@ static PyObject * PySDL_GameControllerPathForIndex(PyObject *self, PyObject *arg
 #endif
 
 PyMethodDef pysdl_gamecontroller_methods[] = {
-    { "IsGameController",                 PySDL_IsGameController,                 METH_O       },
-    { "GameControllerNameForIndex",       PySDL_GameControllerNameForIndex,       METH_O       },
-    { "GameControllerAddMapping",         PySDL_GameControllerAddMapping,         METH_O       },
-    { "GameControllerAddMappingsFromFile", PySDL_GameControllerAddMappingsFromFile, METH_O     },
-    { "GameControllerUpdate",             PySDL_GameControllerUpdate,             METH_NOARGS  },
-    { "GameControllerEventState",         PySDL_GameControllerEventState,         METH_VARARGS },
-    { "GameControllerFromInstanceID",     PySDL_GameControllerFromInstanceID,     METH_O       },
-    { "GameControllerMappingForGUID",     PySDL_GameControllerMappingForGUID,     METH_O       },
-    { "GameControllerNumMappings",        PySDL_GameControllerNumMappings,        METH_NOARGS  },
-    { "GameControllerMappingForIndex",    PySDL_GameControllerMappingForIndex,    METH_O       },
-    { "GameControllerGetAxisFromString",  PySDL_GameControllerGetAxisFromString,  METH_O       },
-    { "GameControllerGetButtonFromString", PySDL_GameControllerGetButtonFromString, METH_O     },
-    { "GameControllerGetStringForAxis",   PySDL_GameControllerGetStringForAxis,   METH_O       },
-    { "GameControllerGetStringForButton", PySDL_GameControllerGetStringForButton, METH_O       },
+    { "IsGameController",                 PySDL_IsGameController,                 METH_O,
+      "IsGameController($module, device_index, /)\n--\n\n"
+      "Return True if the joystick at device_index has a game-controller\n"
+      "mapping, so GameController(device_index) can open it." },
+    { "GameControllerNameForIndex",       PySDL_GameControllerNameForIndex,       METH_O,
+      "GameControllerNameForIndex($module, device_index, /)\n--\n\n"
+      "Return the controller name of the device at device_index without\n"
+      "opening it.\n"
+      "\n"
+      "'' if it has none or the device isn't a game controller." },
+    { "GameControllerAddMapping",         PySDL_GameControllerAddMapping,         METH_O,
+      "GameControllerAddMapping($module, mapping, /)\n--\n\n"
+      "Add or replace a mapping string; return 1 if added, 0 if updated." },
+    { "GameControllerAddMappingsFromFile", PySDL_GameControllerAddMappingsFromFile, METH_O,
+      "GameControllerAddMappingsFromFile($module, source, /)\n--\n\n"
+      "Load a gamecontrollerdb-style mapping file; return the number of\n"
+      "mappings added.\n"
+      "\n"
+      "source is a path (str) or the file's contents (bytes or bytearray)." },
+    { "GameControllerUpdate",             PySDL_GameControllerUpdate,             METH_NOARGS,
+      "GameControllerUpdate($module, /)\n--\n\n"
+      "Update the state of every open game controller.\n"
+      "\n"
+      "The event loop does this already unless controller events are off\n"
+      "(see GameControllerEventState())." },
+    { "GameControllerEventState",         PySDL_GameControllerEventState,         METH_VARARGS,
+      "GameControllerEventState($module, state=SDL2.QUERY, /)\n--\n\n"
+      "Turn game-controller events on or off, or query them; return the\n"
+      "state.\n"
+      "\n"
+      "state is SDL2.ENABLE, SDL2.DISABLE or SDL2.QUERY. Returns SDL2.ENABLE\n"
+      "or SDL2.DISABLE: the setting after the call." },
+    { "GameControllerFromInstanceID",     PySDL_GameControllerFromInstanceID,     METH_O,
+      "GameControllerFromInstanceID($module, instance_id, /)\n--\n\n"
+      "Return a new GameController for an open controller, or None if no\n"
+      "open controller has that instance id.\n"
+      "\n"
+      "The device is opened again, so the result is an owned handle: closing\n"
+      "it or the original doesn't affect the other." },
+    { "GameControllerMappingForGUID",     PySDL_GameControllerMappingForGUID,     METH_O,
+      "GameControllerMappingForGUID($module, guid, /)\n--\n\n"
+      "Return the mapping string for a joystick GUID, or None.\n"
+      "\n"
+      "guid is a 32-digit hex str or the raw 16 bytes." },
+    { "GameControllerNumMappings",        PySDL_GameControllerNumMappings,        METH_NOARGS,
+      "GameControllerNumMappings($module, /)\n--\n\n"
+      "Return the number of mappings SDL knows." },
+    { "GameControllerMappingForIndex",    PySDL_GameControllerMappingForIndex,    METH_O,
+      "GameControllerMappingForIndex($module, index, /)\n--\n\n"
+      "Return mapping number index (0 to GameControllerNumMappings() - 1),\n"
+      "or None if out of range." },
+    { "GameControllerGetAxisFromString",  PySDL_GameControllerGetAxisFromString,  METH_O,
+      "GameControllerGetAxisFromString($module, name, /)\n--\n\n"
+      "Return the SDL2.CONTROLLER_AXIS_* value for a mapping name such as\n"
+      "'leftx', or SDL2.CONTROLLER_AXIS_INVALID." },
+    { "GameControllerGetButtonFromString", PySDL_GameControllerGetButtonFromString, METH_O,
+      "GameControllerGetButtonFromString($module, name, /)\n--\n\n"
+      "Return the SDL2.CONTROLLER_BUTTON_* value for a mapping name such as\n"
+      "'a', or SDL2.CONTROLLER_BUTTON_INVALID." },
+    { "GameControllerGetStringForAxis",   PySDL_GameControllerGetStringForAxis,   METH_O,
+      "GameControllerGetStringForAxis($module, axis, /)\n--\n\n"
+      "Return the mapping name of an SDL2.CONTROLLER_AXIS_* axis, or None." },
+    { "GameControllerGetStringForButton", PySDL_GameControllerGetStringForButton, METH_O,
+      "GameControllerGetStringForButton($module, button, /)\n--\n\n"
+      "Return the mapping name of an SDL2.CONTROLLER_BUTTON_* button, or\n"
+      "None." },
 #if SDL_VERSION_ATLEAST(2,0,9)
-    { "GameControllerMappingForDeviceIndex", PySDL_GameControllerMappingForDeviceIndex, METH_O },
+    { "GameControllerMappingForDeviceIndex", PySDL_GameControllerMappingForDeviceIndex, METH_O,
+      "GameControllerMappingForDeviceIndex($module, device_index, /)\n--\n\n"
+      "Return the mapping string of the device at device_index, or None.\n"
+      "\n"
+      "Requires SDL >= 2.0.9." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "GameControllerFromPlayerIndex",    PySDL_GameControllerFromPlayerIndex,    METH_O       },
-    { "GameControllerTypeForIndex",       PySDL_GameControllerTypeForIndex,       METH_O       },
+    { "GameControllerFromPlayerIndex",    PySDL_GameControllerFromPlayerIndex,    METH_O,
+      "GameControllerFromPlayerIndex($module, player_index, /)\n--\n\n"
+      "Return a new GameController for the open controller with that player\n"
+      "index, or None.\n"
+      "\n"
+      "The device is opened again, so the result is an owned handle: closing\n"
+      "it or the original doesn't affect the other.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
+    { "GameControllerTypeForIndex",       PySDL_GameControllerTypeForIndex,       METH_O,
+      "GameControllerTypeForIndex($module, device_index, /)\n--\n\n"
+      "Return the type of the device at device_index as an\n"
+      "SDL2.CONTROLLER_TYPE_* value.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "GameControllerPathForIndex",       PySDL_GameControllerPathForIndex,       METH_O       },
+    { "GameControllerPathForIndex",       PySDL_GameControllerPathForIndex,       METH_O,
+      "GameControllerPathForIndex($module, device_index, /)\n--\n\n"
+      "Return the OS-specific path of the device at device_index, or None.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
     { NULL }
 };

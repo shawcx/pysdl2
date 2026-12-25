@@ -655,58 +655,240 @@ static PyObject * PySDL_CreateWindowAndRenderer(PyObject *self, PyObject *args, 
 }
 
 PyMethodDef pysdl_video_methods[] = {
-    { "GetDisplayName",           PySDL_GetDisplayName,           METH_O       },
-    { "GetDisplayUsableBounds",   PySDL_GetDisplayUsableBounds,   METH_O       },
-    { "GetDisplayOrientation",    PySDL_GetDisplayOrientation,    METH_O       },
-    { "GetNumDisplayModes",       PySDL_GetNumDisplayModes,       METH_O       },
-    { "GetClosestDisplayMode",    PySDL_GetClosestDisplayMode,    METH_VARARGS },
+    { "GetDisplayName",           PySDL_GetDisplayName,           METH_O,
+      "GetDisplayName($module, display_index, /)\n--\n\n"
+      "Return the name of a display." },
+    { "GetDisplayUsableBounds",   PySDL_GetDisplayUsableBounds,   METH_O,
+      "GetDisplayUsableBounds($module, display_index, /)\n--\n\n"
+      "Return a display's usable area as (x, y, w, h).\n"
+      "\n"
+      "This is the display bounds minus what the system reserves, such as\n"
+      "taskbars and menu bars." },
+    { "GetDisplayOrientation",    PySDL_GetDisplayOrientation,    METH_O,
+      "GetDisplayOrientation($module, display_index, /)\n--\n\n"
+      "Return a display's orientation, an SDL2.ORIENTATION_* value.\n"
+      "\n"
+      "Returns SDL2.ORIENTATION_UNKNOWN, without raising, if it can't be\n"
+      "found (a bad index included)." },
+    { "GetNumDisplayModes",       PySDL_GetNumDisplayModes,       METH_O,
+      "GetNumDisplayModes($module, display_index, /)\n--\n\n"
+      "Return the number of display modes a display offers." },
+    { "GetClosestDisplayMode",    PySDL_GetClosestDisplayMode,    METH_VARARGS,
+      "GetClosestDisplayMode($module, display_index, mode, /)\n--\n\n"
+      "Return the display's mode closest to mode, or None if none fits.\n"
+      "\n"
+      "mode and the result are (format, w, h, refresh_rate); a format or\n"
+      "refresh_rate of 0 means the desktop's." },
 
-    { "GetWindowFromID",          PySDL_GetWindowFromID,          METH_O       },
-    { "VideoInit",                PySDL_VideoInit,                METH_VARARGS },
-    { "VideoQuit",                PySDL_VideoQuit,                METH_NOARGS  },
-    { "CreateWindowFrom",         PySDL_CreateWindowFrom,         METH_O       },
-    { "CreateShapedWindow",       (PyCFunction)PySDL_CreateShapedWindow, METH_VARARGS | METH_KEYWORDS },
-    { "CreateWindowAndRenderer",  (PyCFunction)PySDL_CreateWindowAndRenderer, METH_VARARGS | METH_KEYWORDS },
+    { "GetWindowFromID",          PySDL_GetWindowFromID,          METH_O,
+      "GetWindowFromID($module, id, /)\n--\n\n"
+      "Return a borrowed Window for a window id, or None if no window has it.\n"
+      "\n"
+      "Dropping the wrapper does not destroy the window; it is invalidated\n"
+      "when the owning Window is dropped or video shuts down." },
+    { "VideoInit",                PySDL_VideoInit,                METH_VARARGS,
+      "VideoInit($module, driver=None, /)\n--\n\n"
+      "Initialize just the video subsystem, with the default driver or the\n"
+      "one named (see SDL2.GetVideoDrivers()).\n"
+      "\n"
+      "SDL first shuts down any running video, so every existing Window is\n"
+      "invalidated and every window Surface emptied, even if this fails." },
+    { "VideoQuit",                PySDL_VideoQuit,                METH_NOARGS,
+      "VideoQuit($module, /)\n--\n\n"
+      "Shut down the video subsystem.\n"
+      "\n"
+      "Every Window is invalidated and every window Surface emptied." },
+    { "CreateWindowFrom",         PySDL_CreateWindowFrom,         METH_O,
+      "CreateWindowFrom($module, handle, /)\n--\n\n"
+      "Return an owned Window around an existing native window.\n"
+      "\n"
+      "handle is the native window (HWND, NSWindow *, X11 Window id) as an\n"
+      "int; 0 raises ValueError." },
+    { "CreateShapedWindow",       (PyCFunction)PySDL_CreateShapedWindow, METH_VARARGS | METH_KEYWORDS,
+      "CreateShapedWindow($module, title, size, position=(SDL2.WINDOWPOS_CENTERED, "
+      "SDL2.WINDOWPOS_CENTERED), flags=0)\n--\n\n"
+      "Create and return an owned, non-rectangular Window.\n"
+      "\n"
+      "Arguments are as for SDL2.Window(); give it a shape with\n"
+      "Window.SetWindowShape(). Raises SDL2.error if the video driver has\n"
+      "no shaped-window support." },
+    { "CreateWindowAndRenderer",  (PyCFunction)PySDL_CreateWindowAndRenderer, METH_VARARGS | METH_KEYWORDS,
+      "CreateWindowAndRenderer($module, size, flags=0)\n--\n\n"
+      "Create a window and a default renderer for it; return (Window,\n"
+      "Renderer).\n"
+      "\n"
+      "size is (w, h); flags are SDL2.WINDOW_* bits. Both objects are owned." },
 
-    { "ShowSimpleMessageBox",     (PyCFunction)PySDL_ShowSimpleMessageBox, METH_VARARGS | METH_KEYWORDS },
-    { "ShowMessageBox",           PySDL_ShowMessageBox,           METH_O       },
+    { "ShowSimpleMessageBox",     (PyCFunction)PySDL_ShowSimpleMessageBox, METH_VARARGS | METH_KEYWORDS,
+      "ShowSimpleMessageBox($module, title, message, "
+      "flags=SDL2.MESSAGEBOX_INFORMATION, window=None)\n--\n\n"
+      "Show a modal message box with an OK button and wait until it closes.\n"
+      "\n"
+      "flags is SDL2.MESSAGEBOX_ERROR, SDL2.MESSAGEBOX_WARNING or\n"
+      "SDL2.MESSAGEBOX_INFORMATION; window is the parent Window or None.\n"
+      "The GIL stays held while the box is open." },
+    { "ShowMessageBox",           PySDL_ShowMessageBox,           METH_O,
+      "ShowMessageBox($module, data, /)\n--\n\n"
+      "Show a modal message box with custom buttons; return the id of the\n"
+      "button chosen.\n"
+      "\n"
+      "data is a dict. 'buttons' (required, else KeyError) is a list of\n"
+      "(id, text[, flags]) tuples, flags SDL2.MESSAGEBOX_BUTTON_*. Optional:\n"
+      "'title' and 'message' (str), 'flags' (default\n"
+      "SDL2.MESSAGEBOX_INFORMATION), 'window' (parent Window or None).\n"
+      "Returns -1 if the box was closed without a button. Blocks with the\n"
+      "GIL held until it closes." },
 
-    { "SetHint",                  PySDL_SetHint,                  METH_VARARGS },
-    { "SetHintWithPriority",      PySDL_SetHintWithPriority,      METH_VARARGS },
-    { "GetHint",                  PySDL_GetHint,                  METH_O       },
-    { "GetHintBoolean",           PySDL_GetHintBoolean,           METH_VARARGS },
-    { "ClearHints",               PySDL_ClearHints,               METH_NOARGS  },
-    { "AddHintCallback",          PySDL_AddHintCallback,          METH_VARARGS },
-    { "DelHintCallback",          PySDL_DelHintCallback,          METH_VARARGS },
+    { "SetHint",                  PySDL_SetHint,                  METH_VARARGS,
+      "SetHint($module, name, value, /)\n--\n\n"
+      "Set a hint (a str SDL configuration variable such as\n"
+      "'SDL_RENDER_SCALE_QUALITY') at normal priority.\n"
+      "\n"
+      "Returns True if it was set, False if a higher-priority value is in\n"
+      "place." },
+    { "SetHintWithPriority",      PySDL_SetHintWithPriority,      METH_VARARGS,
+      "SetHintWithPriority($module, name, value, priority, /)\n--\n\n"
+      "Set a hint with a priority: SDL2.HINT_DEFAULT, SDL2.HINT_NORMAL or\n"
+      "SDL2.HINT_OVERRIDE.\n"
+      "\n"
+      "Returns True if it was set, False if a higher-priority value is in\n"
+      "place." },
+    { "GetHint",                  PySDL_GetHint,                  METH_O,
+      "GetHint($module, name, /)\n--\n\n"
+      "Return a hint's value as a str, or None if it is not set." },
+    { "GetHintBoolean",           PySDL_GetHintBoolean,           METH_VARARGS,
+      "GetHintBoolean($module, name, default=False, /)\n--\n\n"
+      "Return a hint's value as a bool, or default if it is not set." },
+    { "ClearHints",               PySDL_ClearHints,               METH_NOARGS,
+      "ClearHints($module, /)\n--\n\n"
+      "Clear every hint and remove every hint callback without calling it." },
+    { "AddHintCallback",          PySDL_AddHintCallback,          METH_VARARGS,
+      "AddHintCallback($module, name, callback, /)\n--\n\n"
+      "Call callback(name, old, new) whenever the hint name changes.\n"
+      "\n"
+      "It is first called right away, with the current value as both old\n"
+      "and new; old and new are str or None. It runs on the thread that\n"
+      "changes the hint; exceptions are printed. Adding the same callback\n"
+      "for the same hint again replaces it. DelHintCallback() removes it,\n"
+      "ClearHints() removes them all." },
+    { "DelHintCallback",          PySDL_DelHintCallback,          METH_VARARGS,
+      "DelHintCallback($module, name, callback, /)\n--\n\n"
+      "Remove a callback added with AddHintCallback().\n"
+      "\n"
+      "The callback is matched by identity; ValueError if it is not\n"
+      "registered for name." },
 #if SDL_VERSION_ATLEAST(2,26,0)
-    { "ResetHints",               PySDL_ResetHints,               METH_NOARGS  },
+    { "ResetHints",               PySDL_ResetHints,               METH_NOARGS,
+      "ResetHints($module, /)\n--\n\n"
+      "Reset every hint to its default (environment) value.\n"
+      "\n"
+      "Callbacks stay registered and are called for hints that change.\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "Metal_GetLayer",           PySDL_Metal_GetLayer,           METH_O       },
-    { "Metal_DestroyView",        PySDL_Metal_DestroyView,        METH_O       },
+    { "Metal_GetLayer",           PySDL_Metal_GetLayer,           METH_O,
+      "Metal_GetLayer($module, view, /)\n--\n\n"
+      "Return the CAMetalLayer pointer of a Metal view as an int.\n"
+      "\n"
+      "view is a handle from Window.Metal_CreateView(). Returns 0, without\n"
+      "raising, if Metal is not supported.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "Metal_DestroyView",        PySDL_Metal_DestroyView,        METH_O,
+      "Metal_DestroyView($module, view, /)\n--\n\n"
+      "Destroy a Metal view made by Window.Metal_CreateView().\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "OpenURL",                  PySDL_OpenURL,                  METH_O       },
-    { "GetPreferredLocales",      PySDL_GetPreferredLocales,      METH_NOARGS  },
+    { "OpenURL",                  PySDL_OpenURL,                  METH_O,
+      "OpenURL($module, url, /)\n--\n\n"
+      "Open a URL (or a file:// path) with the system's default handler.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "GetPreferredLocales",      PySDL_GetPreferredLocales,      METH_NOARGS,
+      "GetPreferredLocales($module, /)\n--\n\n"
+      "Return the user's preferred locales, most preferred first, as a list\n"
+      "of (language, country) tuples.\n"
+      "\n"
+      "country is None when the locale has none: [('en', 'US'), ('fr',\n"
+      "None)]. Returns an empty list, without raising, if SDL can't tell.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,16)
-    { "GetGrabbedWindow",         PySDL_GetGrabbedWindow,         METH_NOARGS  },
+    { "GetGrabbedWindow",         PySDL_GetGrabbedWindow,         METH_NOARGS,
+      "GetGrabbedWindow($module, /)\n--\n\n"
+      "Return a borrowed Window for the window that has grabbed input, or\n"
+      "None.\n"
+      "\n"
+      "Requires SDL >= 2.0.16." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "GetPointDisplayIndex",     PySDL_GetPointDisplayIndex,     METH_O       },
-    { "GetRectDisplayIndex",      PySDL_GetRectDisplayIndex,      METH_O       },
-    { "ResetHint",                PySDL_ResetHint,                METH_O       },
+    { "GetPointDisplayIndex",     PySDL_GetPointDisplayIndex,     METH_O,
+      "GetPointDisplayIndex($module, point, /)\n--\n\n"
+      "Return the index of the display that contains point (x, y).\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "GetRectDisplayIndex",      PySDL_GetRectDisplayIndex,      METH_O,
+      "GetRectDisplayIndex($module, rect, /)\n--\n\n"
+      "Return the index of the display that contains rect (x, y, w, h), or\n"
+      "else the one closest to its centre.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "ResetHint",                PySDL_ResetHint,                METH_O,
+      "ResetHint($module, name, /)\n--\n\n"
+      "Reset a hint to its default (environment) value.\n"
+      "\n"
+      "Returns True if the hint had been set, False if there was nothing to\n"
+      "reset.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
-    { "GL_LoadLibrary",           PySDL_GL_LoadLibrary,           METH_VARARGS },
-    { "GL_UnloadLibrary",         PySDL_GL_UnloadLibrary,         METH_NOARGS  },
-    { "GL_GetProcAddress",        PySDL_GL_GetProcAddress,        METH_O       },
-    { "GL_GetCurrentWindow",      PySDL_GL_GetCurrentWindow,      METH_NOARGS  },
-    { "GL_GetCurrentContext",     PySDL_GL_GetCurrentContext,     METH_NOARGS  },
+    { "GL_LoadLibrary",           PySDL_GL_LoadLibrary,           METH_VARARGS,
+      "GL_LoadLibrary($module, path=None, /)\n--\n\n"
+      "Load an OpenGL library from path, or the default one for None.\n"
+      "\n"
+      "Call it before creating an OpenGL window; otherwise SDL loads the\n"
+      "default library itself." },
+    { "GL_UnloadLibrary",         PySDL_GL_UnloadLibrary,         METH_NOARGS,
+      "GL_UnloadLibrary($module, /)\n--\n\n"
+      "Unload the library loaded by GL_LoadLibrary()." },
+    { "GL_GetProcAddress",        PySDL_GL_GetProcAddress,        METH_O,
+      "GL_GetProcAddress($module, name, /)\n--\n\n"
+      "Return the address of an OpenGL function as an int, or 0 if it is\n"
+      "not found." },
+    { "GL_GetCurrentWindow",      PySDL_GL_GetCurrentWindow,      METH_NOARGS,
+      "GL_GetCurrentWindow($module, /)\n--\n\n"
+      "Return a borrowed Window for the current OpenGL window, or None." },
+    { "GL_GetCurrentContext",     PySDL_GL_GetCurrentContext,     METH_NOARGS,
+      "GL_GetCurrentContext($module, /)\n--\n\n"
+      "Return the current OpenGL context as an int handle, or 0 if there is\n"
+      "none." },
 
-    { "Vulkan_LoadLibrary",       PySDL_Vulkan_LoadLibrary,       METH_VARARGS },
-    { "Vulkan_UnloadLibrary",     PySDL_Vulkan_UnloadLibrary,     METH_NOARGS  },
-    { "Vulkan_GetVkGetInstanceProcAddr", PySDL_Vulkan_GetVkGetInstanceProcAddr, METH_NOARGS },
-    { "Vulkan_GetInstanceExtensions",    PySDL_Vulkan_GetInstanceExtensions,    METH_VARARGS },
+    { "Vulkan_LoadLibrary",       PySDL_Vulkan_LoadLibrary,       METH_VARARGS,
+      "Vulkan_LoadLibrary($module, path=None, /)\n--\n\n"
+      "Load the Vulkan loader library from path, or the default one for\n"
+      "None.\n"
+      "\n"
+      "Call it before creating a Vulkan window; otherwise SDL loads the\n"
+      "default library itself." },
+    { "Vulkan_UnloadLibrary",     PySDL_Vulkan_UnloadLibrary,     METH_NOARGS,
+      "Vulkan_UnloadLibrary($module, /)\n--\n\n"
+      "Unload the library loaded by Vulkan_LoadLibrary()." },
+    { "Vulkan_GetVkGetInstanceProcAddr", PySDL_Vulkan_GetVkGetInstanceProcAddr, METH_NOARGS,
+      "Vulkan_GetVkGetInstanceProcAddr($module, /)\n--\n\n"
+      "Return the address of vkGetInstanceProcAddr as an int.\n"
+      "\n"
+      "The Vulkan library must be loaded (Vulkan_LoadLibrary() or a window\n"
+      "made with SDL2.WINDOW_VULKAN)." },
+    { "Vulkan_GetInstanceExtensions",    PySDL_Vulkan_GetInstanceExtensions,    METH_VARARGS,
+      "Vulkan_GetInstanceExtensions($module, window=None, /)\n--\n\n"
+      "Return the names of the Vulkan instance extensions SDL needs, as a\n"
+      "list of str.\n"
+      "\n"
+      "window is a Window or None; TypeError for anything else." },
 
     { NULL }
 };

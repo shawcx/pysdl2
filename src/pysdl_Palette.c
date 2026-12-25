@@ -7,8 +7,16 @@ static PyObject * PySDL_Palette_SetColors (PySDL_Palette*, PyObject*, PyObject*)
 static PyObject * PySDL_Palette_GetColors (PySDL_Palette*, PyObject*);
 
 static PyMethodDef PySDL_Palette_methods[] = {
-    { "SetColors", (PyCFunction)PySDL_Palette_SetColors, METH_VARARGS | METH_KEYWORDS },
-    { "GetColors", (PyCFunction)PySDL_Palette_GetColors, METH_NOARGS  },
+    { "SetColors", (PyCFunction)PySDL_Palette_SetColors, METH_VARARGS | METH_KEYWORDS,
+      "SetColors($self, colors, first=0)\n--\n\n"
+      "Set palette entries first, first+1, ... from a list of colours.\n"
+      "\n"
+      "Each colour is (r, g, b[, a]); alpha defaults to 255. first must be\n"
+      "in range(ncolors). Colours that run past the last entry are not\n"
+      "set, and the call then raises SDL2.error." },
+    { "GetColors", (PyCFunction)PySDL_Palette_GetColors, METH_NOARGS,
+      "GetColors($self, /)\n--\n\n"
+      "Return every entry as a list of (r, g, b, a) tuples." },
     { NULL }
 };
 
@@ -30,7 +38,7 @@ static PyObject * PySDL_Palette_getter(PyObject *self, void *param) {
 }
 
 static PyGetSetDef PySDL_Palette_getset[] = {
-    { "ncolors", PySDL_Palette_getter, NULL, "number of entries", NULL },
+    { "ncolors", PySDL_Palette_getter, NULL, "The number of entries in the palette.", NULL },
     { NULL }
 };
 
@@ -40,7 +48,13 @@ PyTypeObject PySDL_Palette_Type = {
     .tp_basicsize = sizeof(PySDL_Palette),
     .tp_dealloc   = (destructor)PySDL_Palette_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Palette(ncolors)",
+    .tp_doc       = "Palette(ncolors, /)\n--\n\n"
+                    "A colour palette of ncolors entries, all initially white.\n"
+                    "\n"
+                    "Attach it with Surface.SetPalette() or PixelFormat.SetPalette();\n"
+                    "SDL counts those references, so the Palette object may be dropped\n"
+                    "afterwards. ncolors <= 0 gives an empty object whose methods\n"
+                    "raise.",
     .tp_methods   = PySDL_Palette_methods,
     .tp_getset    = PySDL_Palette_getset,
     .tp_init      = (initproc)PySDL_Palette_Type_init,

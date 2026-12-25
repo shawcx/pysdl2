@@ -18,16 +18,62 @@ static PyObject * PySDL_Audio_ClearQueued  (PySDL_Audio*, PyObject*);
 static PyObject * PySDL_Audio_GetStatus    (PySDL_Audio*, PyObject*);
 
 static PyMethodDef PySDL_Audio_methods[] = {
-    { "Open",         (PyCFunction)PySDL_Audio_Open,         METH_VARARGS | METH_KEYWORDS },
-    { "Close",        (PyCFunction)PySDL_Audio_Close,        METH_NOARGS  },
-    { "Pause",        (PyCFunction)PySDL_Audio_Pause,        METH_O       },
-    { "Lock",         (PyCFunction)PySDL_Audio_Lock,         METH_NOARGS  },
-    { "Unlock",       (PyCFunction)PySDL_Audio_Unlock,       METH_NOARGS  },
-    { "Queue",        (PyCFunction)PySDL_Audio_Queue,        METH_O       },
-    { "Dequeue",      (PyCFunction)PySDL_Audio_Dequeue,      METH_O       },
-    { "GetQueueSize", (PyCFunction)PySDL_Audio_GetQueueSize, METH_NOARGS  },
-    { "ClearQueued",  (PyCFunction)PySDL_Audio_ClearQueued,  METH_NOARGS  },
-    { "GetStatus",    (PyCFunction)PySDL_Audio_GetStatus,    METH_NOARGS  },
+    { "Open",         (PyCFunction)PySDL_Audio_Open,         METH_VARARGS | METH_KEYWORDS,
+      "Open(deviceName=None, capture=0, freq=0, format=0, channels=0,\n"
+      "     samples=0, flags=SDL2.AUDIO_ALLOW_ANY_CHANGE[, callback[, userdata]])\n"
+      "\n"
+      "Open an audio device and return the spec obtained, as\n"
+      "(freq, format, channels, samples).\n"
+      "\n"
+      "deviceName None or \"\" picks the default device; capture true opens\n"
+      "a recording device. format is an SDL2.AUDIO_* constant; 0 for freq,\n"
+      "format, channels or samples lets SDL choose. flags ORs\n"
+      "SDL2.AUDIO_ALLOW_*_CHANGE: what the obtained spec may differ in.\n"
+      "\n"
+      "callback runs on SDL's audio thread. For playback it is called as\n"
+      "callback(nbytes, userdata) and returns bytes; anything else, or too\n"
+      "few bytes, plays silence for the rest. For capture it is called as\n"
+      "callback(data, userdata) with the recorded bytes. Exceptions are\n"
+      "printed. Without a callback, use Queue / Dequeue. The device starts\n"
+      "paused: call Pause(False). Raises SDL2.error if already open." },
+    { "Close",        (PyCFunction)PySDL_Audio_Close,        METH_NOARGS,
+      "Close($self, /)\n--\n\n"
+      "Close the device and release the callback; does nothing if not open.\n"
+      "\n"
+      "Waits for a running callback to finish (the GIL is released)." },
+    { "Pause",        (PyCFunction)PySDL_Audio_Pause,        METH_O,
+      "Pause($self, pause_on, /)\n--\n\n"
+      "Pause the device if pause_on is true, else start or resume it." },
+    { "Lock",         (PyCFunction)PySDL_Audio_Lock,         METH_NOARGS,
+      "Lock($self, /)\n--\n\n"
+      "Keep the callback from running until Unlock().\n"
+      "\n"
+      "Waits for a running callback to finish (the GIL is released)." },
+    { "Unlock",       (PyCFunction)PySDL_Audio_Unlock,       METH_NOARGS,
+      "Unlock($self, /)\n--\n\n"
+      "Let the callback run again after Lock()." },
+    { "Queue",        (PyCFunction)PySDL_Audio_Queue,        METH_O,
+      "Queue($self, data, /)\n--\n\n"
+      "Append audio to play on a playback device opened without a callback.\n"
+      "\n"
+      "data is any bytes-like object in the device's format; it is copied." },
+    { "Dequeue",      (PyCFunction)PySDL_Audio_Dequeue,      METH_O,
+      "Dequeue($self, length, /)\n--\n\n"
+      "Return up to length bytes recorded by a capture device opened\n"
+      "without a callback.\n"
+      "\n"
+      "The result may be shorter, or empty. A negative length raises\n"
+      "ValueError." },
+    { "GetQueueSize", (PyCFunction)PySDL_Audio_GetQueueSize, METH_NOARGS,
+      "GetQueueSize($self, /)\n--\n\n"
+      "Return the number of bytes queued: still to play, or recorded and\n"
+      "not yet dequeued." },
+    { "ClearQueued",  (PyCFunction)PySDL_Audio_ClearQueued,  METH_NOARGS,
+      "ClearQueued($self, /)\n--\n\n"
+      "Drop all queued audio." },
+    { "GetStatus",    (PyCFunction)PySDL_Audio_GetStatus,    METH_NOARGS,
+      "GetStatus($self, /)\n--\n\n"
+      "Return SDL2.AUDIO_STOPPED, SDL2.AUDIO_PLAYING or SDL2.AUDIO_PAUSED." },
     { NULL }
 };
 
@@ -37,7 +83,11 @@ PyTypeObject PySDL_Audio_Type = {
     .tp_basicsize = sizeof(PySDL_Audio),
     .tp_dealloc   = (destructor)PySDL_Audio_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Audio Class",
+    .tp_doc       = "Audio()\n--\n\n"
+                    "An audio device; call Open() to open one.\n"
+                    "\n"
+                    "Close() or dropping the object closes the device and releases\n"
+                    "its callback. One Audio object holds one open device at a time.",
     .tp_methods   = PySDL_Audio_methods,
     .tp_init      = (initproc)PySDL_Audio_Type_init,
     .tp_new       = PyType_GenericNew
@@ -414,18 +464,52 @@ static PyObject * PySDL_GetDefaultAudioInfo(PyObject *self, PyObject *args) {
 #endif
 
 PyMethodDef pysdl_audio_methods[] = {
-    { "GetNumAudioDrivers",   PySDL_GetNumAudioDrivers,   METH_NOARGS  },
-    { "GetAudioDriver",       PySDL_GetAudioDriver,       METH_O       },
-    { "GetCurrentAudioDriver", PySDL_GetCurrentAudioDriver, METH_NOARGS },
-    { "AudioInit",            PySDL_AudioInit,            METH_O       },
-    { "AudioQuit",            PySDL_AudioQuit,            METH_NOARGS  },
-    { "LoadWAV",              PySDL_LoadWAV,              METH_O       },
-    { "MixAudioFormat",       PySDL_MixAudioFormat,       METH_VARARGS },
+    { "GetNumAudioDrivers",   PySDL_GetNumAudioDrivers,   METH_NOARGS,
+      "GetNumAudioDrivers($module, /)\n--\n\n"
+      "Return the number of audio drivers built into SDL." },
+    { "GetAudioDriver",       PySDL_GetAudioDriver,       METH_O,
+      "GetAudioDriver($module, index, /)\n--\n\n"
+      "Return the name of audio driver index, or \"\" if index is out of\n"
+      "range." },
+    { "GetCurrentAudioDriver", PySDL_GetCurrentAudioDriver, METH_NOARGS,
+      "GetCurrentAudioDriver($module, /)\n--\n\n"
+      "Return the name of the audio driver in use, or None if audio is not\n"
+      "initialised." },
+    { "AudioInit",            PySDL_AudioInit,            METH_O,
+      "AudioInit($module, driver_name, /)\n--\n\n"
+      "Initialise audio with the named driver (a str)." },
+    { "AudioQuit",            PySDL_AudioQuit,            METH_NOARGS,
+      "AudioQuit($module, /)\n--\n\n"
+      "Shut down the audio driver started by AudioInit, closing every open\n"
+      "device." },
+    { "LoadWAV",              PySDL_LoadWAV,              METH_O,
+      "LoadWAV($module, src, /)\n--\n\n"
+      "Load a WAV file; return ((freq, format, channels, samples), data).\n"
+      "\n"
+      "src is a path (str) or the file's contents as bytes or bytearray;\n"
+      "data is the decoded audio as bytes." },
+    { "MixAudioFormat",       PySDL_MixAudioFormat,       METH_VARARGS,
+      "MixAudioFormat($module, dst, src, format, volume=SDL2.MIX_MAXVOLUME, /)\n--\n\n"
+      "Return a copy of dst with src mixed into it.\n"
+      "\n"
+      "dst and src are bytes-like audio in format (an SDL2.AUDIO_* constant);\n"
+      "the first min(len(dst), len(src)) bytes are mixed. volume runs from 0\n"
+      "to SDL2.MIX_MAXVOLUME (128)." },
 #if SDL_VERSION_ATLEAST(2,0,16)
-    { "GetAudioDeviceSpec",   PySDL_GetAudioDeviceSpec,   METH_VARARGS },
+    { "GetAudioDeviceSpec",   PySDL_GetAudioDeviceSpec,   METH_VARARGS,
+      "GetAudioDeviceSpec($module, index, iscapture=False, /)\n--\n\n"
+      "Return the preferred spec of audio device index as\n"
+      "(freq, format, channels, samples).\n"
+      "\n"
+      "Requires SDL >= 2.0.16." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "GetDefaultAudioInfo",  PySDL_GetDefaultAudioInfo,  METH_VARARGS },
+    { "GetDefaultAudioInfo",  PySDL_GetDefaultAudioInfo,  METH_VARARGS,
+      "GetDefaultAudioInfo($module, iscapture=False, /)\n--\n\n"
+      "Return the default device as (name, (freq, format, channels,\n"
+      "samples)); name is \"\" if SDL does not report one.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
     { NULL }
 };

@@ -53,6 +53,14 @@ alike, and only breaks on the releases in between. CI runs it.
 `src/_constants.c` (`--emit <substr>` prints pasteable `PyModule_AddIntConstant`
 lines). Run it when wiring up a new subsystem.
 
+`tools/check_docstrings.py` checks that every method, function, type and
+getset has a docstring, and that each docstring's text signature matches the C
+argument parsing (`METH_NOARGS` / `METH_O`, the `PyArg_Parse*` format and
+kwlist) and carries the `Requires SDL >= x.y.z.` line its table guard implies.
+`-v` prints the argument layout it reads from the C. CI runs it;
+`tests/test_docs.py` checks the built module (every signature parses with
+`inspect.signature`, bound methods too).
+
 ## Tests
 
 `tests/` is a headless pytest suite (`pip install pytest`, then `python3 -m
@@ -60,7 +68,7 @@ pytest`). Python 3.10+ is required (the C code uses `Py_NewRef`). CI
 (`.github/workflows/tests.yml`) runs it on Ubuntu 22.04 (the oldest stack:
 SDL 2.0.20, SDL_image 2.0.5, SDL_ttf 2.0.18, SDL_mixer 2.0.4, Python 3.10),
 Ubuntu 24.04 (Python 3.12 / 3.13), without the optional libraries, and on macOS
-(Homebrew), plus the version-guard check and a `.deb` build. Tests that depend on
+(Homebrew), plus the version-guard and docstring checks and a `.deb` build. Tests that depend on
 behaviour that changed between SDL releases must accept both (see the touchpad,
 window-grab and `Measure` tests).
 
@@ -358,4 +366,14 @@ alive:
   `FillRect(s)`) call the SDL `*F` float functions internally and accept int or
   float coordinates. `Copy`/`CopyEx` take integer rects; `CopyF`/`CopyExF` take a
   float dst rect for sub-pixel placement.
+- Docstrings: every `PyMethodDef` entry carries one as its 4th field, in
+  CPython's text-signature form so `inspect.signature` / `help()` work:
+  `"Name($self, a, b=0, /)\n--\n\nSummary.\n..."` (`$module` for module
+  functions; `/` after positional-only args, i.e. everything `PyArg_ParseTuple`
+  takes; kwlist names verbatim; defaults are literals or `SDL2.CONST`, never a
+  bare constant name, which breaks `inspect` on bound methods). An entry under a
+  `*_VERSION_ATLEAST` guard ends with `Requires SDL >= x.y.z.` (or `SDL_image` /
+  `SDL_ttf` / `SDL_mixer`). A type's `tp_doc` starts `Window(...)\n--\n\n` with
+  its public constructor arguments. Run `tools/check_docstrings.py` after adding
+  or changing an entry.
 - C99 designated initializers for `PyTypeObject`; `PY_SSIZE_T_CLEAN` is set.

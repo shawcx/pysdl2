@@ -523,24 +523,126 @@ static PyObject * PySDL_DelEventWatch(PyObject *self, PyObject *arg) {
 }
 
 PyMethodDef pysdl_events_methods[] = {
-    { "PumpEvents",        PySDL_PumpEvents,        METH_NOARGS  },
-    { "PollEvent",         PySDL_PollEvent,         METH_NOARGS  },
-    { "WaitEvent",         PySDL_WaitEvent,         METH_NOARGS  },
-    { "WaitEventTimeout",  PySDL_WaitEventTimeout,  METH_O       },
-    { "PushEvent",         (PyCFunction)PySDL_PushEvent, METH_VARARGS | METH_KEYWORDS },
-    { "PeepEvents",        PySDL_PeepEvents,        METH_VARARGS },
-    { "FlushEvent",        PySDL_FlushEvent,        METH_O       },
-    { "FlushEvents",       PySDL_FlushEvents,       METH_VARARGS },
-    { "HasEvent",          PySDL_HasEvent,          METH_O       },
-    { "HasEvents",         PySDL_HasEvents,         METH_VARARGS },
-    { "RegisterEvents",    PySDL_RegisterEvents,    METH_O       },
-    { "EventState",        PySDL_EventState,        METH_VARARGS },
-    { "GetEventState",     PySDL_GetEventState,     METH_O       },
-    { "QuitRequested",     PySDL_QuitRequested,     METH_NOARGS  },
-    { "SetEventFilter",    PySDL_SetEventFilter,    METH_O       },
-    { "GetEventFilter",    PySDL_GetEventFilter,    METH_NOARGS  },
-    { "FilterEvents",      PySDL_FilterEvents,      METH_O       },
-    { "AddEventWatch",     PySDL_AddEventWatch,     METH_O       },
-    { "DelEventWatch",     PySDL_DelEventWatch,     METH_O       },
+    { "PumpEvents",        PySDL_PumpEvents,        METH_NOARGS,
+      "PumpEvents($module, /)\n--\n\n"
+      "Gather pending input from the OS into the event queue.\n"
+      "\n"
+      "PollEvent and WaitEvent do this themselves; PeepEvents, HasEvent(s)\n"
+      "and GetKeyState do not. The GIL is released while it runs." },
+    { "PollEvent",         PySDL_PollEvent,         METH_NOARGS,
+      "PollEvent($module, /)\n--\n\n"
+      "Remove and return the next event as (type, data), or None if the\n"
+      "queue is empty.\n"
+      "\n"
+      "type is an event-type constant (SDL2.QUIT, SDL2.KEYDOWN, ...). data\n"
+      "is a tuple of the event's fields for structured events, a str for\n"
+      "TEXTINPUT, and None for QUIT and unknown types.\n"
+      "\n"
+      "Pumps events first, with the GIL released." },
+    { "WaitEvent",         PySDL_WaitEvent,         METH_NOARGS,
+      "WaitEvent($module, /)\n--\n\n"
+      "Wait for the next event; remove and return it as (type, data), or\n"
+      "None if waiting failed.\n"
+      "\n"
+      "type is an event-type constant (SDL2.QUIT, SDL2.KEYDOWN, ...). data\n"
+      "is a tuple of the event's fields for structured events, a str for\n"
+      "TEXTINPUT, and None for QUIT and unknown types.\n"
+      "\n"
+      "The GIL is released while waiting." },
+    { "WaitEventTimeout",  PySDL_WaitEventTimeout,  METH_O,
+      "WaitEventTimeout($module, timeout, /)\n--\n\n"
+      "Wait up to timeout milliseconds for an event; remove and return it as\n"
+      "(type, data), or None on timeout.\n"
+      "\n"
+      "type is an event-type constant (SDL2.QUIT, SDL2.KEYDOWN, ...). data\n"
+      "is a tuple of the event's fields for structured events, a str for\n"
+      "TEXTINPUT, and None for QUIT and unknown types.\n"
+      "\n"
+      "The GIL is released while waiting." },
+    { "PushEvent",         (PyCFunction)PySDL_PushEvent, METH_VARARGS | METH_KEYWORDS,
+      "PushEvent($module, type, code=0, windowID=0)\n--\n\n"
+      "Push a user event onto the queue; return True, or False if the event\n"
+      "filter dropped it.\n"
+      "\n"
+      "type is SDL2.USEREVENT or a type from RegisterEvents; such events come\n"
+      "back with data (code, windowID). Safe to call from any thread; the\n"
+      "filter and event watches run before it returns, with the GIL\n"
+      "released." },
+    { "PeepEvents",        PySDL_PeepEvents,        METH_VARARGS,
+      "PeepEvents($module, numevents, action=SDL2.PEEKEVENT, minType=SDL2.FIRSTEVENT, maxType=SDL2.LASTEVENT, /)\n--\n\n"
+      "Return up to numevents queued events with types in minType..maxType,\n"
+      "as a list of (type, data).\n"
+      "\n"
+      "action SDL2.PEEKEVENT leaves them queued, SDL2.GETEVENT removes them;\n"
+      "SDL2.ADDEVENT raises ValueError (use PushEvent). Does not pump events.\n"
+      "\n"
+      "type is an event-type constant (SDL2.QUIT, SDL2.KEYDOWN, ...). data\n"
+      "is a tuple of the event's fields for structured events, a str for\n"
+      "TEXTINPUT, and None for QUIT and unknown types." },
+    { "FlushEvent",        PySDL_FlushEvent,        METH_O,
+      "FlushEvent($module, type, /)\n--\n\n"
+      "Remove every queued event of this type." },
+    { "FlushEvents",       PySDL_FlushEvents,       METH_VARARGS,
+      "FlushEvents($module, minType=SDL2.FIRSTEVENT, maxType=SDL2.LASTEVENT, /)\n--\n\n"
+      "Remove every queued event with a type in minType..maxType." },
+    { "HasEvent",          PySDL_HasEvent,          METH_O,
+      "HasEvent($module, type, /)\n--\n\n"
+      "Return True if an event of this type is queued." },
+    { "HasEvents",         PySDL_HasEvents,         METH_VARARGS,
+      "HasEvents($module, minType=SDL2.FIRSTEVENT, maxType=SDL2.LASTEVENT, /)\n--\n\n"
+      "Return True if an event with a type in minType..maxType is queued." },
+    { "RegisterEvents",    PySDL_RegisterEvents,    METH_O,
+      "RegisterEvents($module, numevents, /)\n--\n\n"
+      "Reserve numevents consecutive user event types; return the first.\n"
+      "\n"
+      "Raises SDL2.error if not enough types are left." },
+    { "EventState",        PySDL_EventState,        METH_VARARGS,
+      "EventState($module, type, state, /)\n--\n\n"
+      "Enable or disable processing of an event type; return the state it\n"
+      "had before.\n"
+      "\n"
+      "state is SDL2.ENABLE, SDL2.DISABLE (also drops queued events of that\n"
+      "type) or SDL2.QUERY. The result is SDL2.ENABLE or SDL2.DISABLE." },
+    { "GetEventState",     PySDL_GetEventState,     METH_O,
+      "GetEventState($module, type, /)\n--\n\n"
+      "Return SDL2.ENABLE or SDL2.DISABLE: whether an event type is\n"
+      "processed." },
+    { "QuitRequested",     PySDL_QuitRequested,     METH_NOARGS,
+      "QuitRequested($module, /)\n--\n\n"
+      "Pump events and return True if a QUIT event is queued.\n"
+      "\n"
+      "The GIL is released while events are pumped." },
+    { "SetEventFilter",    PySDL_SetEventFilter,    METH_O,
+      "SetEventFilter($module, callback, /)\n--\n\n"
+      "Install callback as the event filter; None removes it.\n"
+      "\n"
+      "callback(event) gets each event as (type, data) before it is queued\n"
+      "and returns true to keep it or false to drop it. It runs on whichever\n"
+      "thread pushed the event, with SDL's event-watch lock held. If it\n"
+      "raises, the exception is printed and the event kept." },
+    { "GetEventFilter",    PySDL_GetEventFilter,    METH_NOARGS,
+      "GetEventFilter($module, /)\n--\n\n"
+      "Return the callable installed by SetEventFilter, or None." },
+    { "FilterEvents",      PySDL_FilterEvents,      METH_O,
+      "FilterEvents($module, callback, /)\n--\n\n"
+      "Call callback(event) on every queued event, now and on this thread,\n"
+      "and remove those it returns false for.\n"
+      "\n"
+      "Events are (type, data), as from PollEvent. If callback raises, the\n"
+      "exception is printed and the event kept." },
+    { "AddEventWatch",     PySDL_AddEventWatch,     METH_O,
+      "AddEventWatch($module, callback, /)\n--\n\n"
+      "Call callback(event) for every event as it is queued.\n"
+      "\n"
+      "Events are (type, data), seen after the event filter (so not those it\n"
+      "drops); the return value is ignored. It runs on whichever thread\n"
+      "pushed the event, with SDL's event-watch lock held. A callable added\n"
+      "twice is called twice." },
+    { "DelEventWatch",     PySDL_DelEventWatch,     METH_O,
+      "DelEventWatch($module, callback, /)\n--\n\n"
+      "Remove one registration of callback (matched by identity).\n"
+      "\n"
+      "Waits, with the GIL released, for a call already running. Raises\n"
+      "ValueError if callback is not registered." },
     { NULL }
 };

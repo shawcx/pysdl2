@@ -10,11 +10,29 @@ static PyObject * PySDL_AudioStream_Flush     (PySDL_AudioStream*, PyObject*);
 static PyObject * PySDL_AudioStream_Clear     (PySDL_AudioStream*, PyObject*);
 
 static PyMethodDef PySDL_AudioStream_methods[] = {
-    { "Put",       (PyCFunction)PySDL_AudioStream_Put,       METH_O      },
-    { "Get",       (PyCFunction)PySDL_AudioStream_Get,       METH_O      },
-    { "Available", (PyCFunction)PySDL_AudioStream_Available, METH_NOARGS },
-    { "Flush",     (PyCFunction)PySDL_AudioStream_Flush,     METH_NOARGS },
-    { "Clear",     (PyCFunction)PySDL_AudioStream_Clear,     METH_NOARGS },
+    { "Put",       (PyCFunction)PySDL_AudioStream_Put,       METH_O,
+      "Put($self, data, /)\n--\n\n"
+      "Feed audio in the source format into the stream.\n"
+      "\n"
+      "data is any bytes-like object; it is copied." },
+    { "Get",       (PyCFunction)PySDL_AudioStream_Get,       METH_O,
+      "Get($self, length, /)\n--\n\n"
+      "Read up to length bytes of converted audio, as bytes.\n"
+      "\n"
+      "The result may be shorter than length (empty when nothing is\n"
+      "ready). A negative length raises ValueError." },
+    { "Available", (PyCFunction)PySDL_AudioStream_Available, METH_NOARGS,
+      "Available($self, /)\n--\n\n"
+      "Return the number of converted bytes ready to Get." },
+    { "Flush",     (PyCFunction)PySDL_AudioStream_Flush,     METH_NOARGS,
+      "Flush($self, /)\n--\n\n"
+      "Convert all audio still buffered so Get can return it.\n"
+      "\n"
+      "Call it after the last Put; audio put after a flush may leave a gap\n"
+      "in the output." },
+    { "Clear",     (PyCFunction)PySDL_AudioStream_Clear,     METH_NOARGS,
+      "Clear($self, /)\n--\n\n"
+      "Discard all audio in the stream, converted or not." },
     { NULL }
 };
 
@@ -24,7 +42,12 @@ PyTypeObject PySDL_AudioStream_Type = {
     .tp_basicsize = sizeof(PySDL_AudioStream),
     .tp_dealloc   = (destructor)PySDL_AudioStream_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.AudioStream(src_format, src_channels, src_rate, dst_format, dst_channels, dst_rate)",
+    .tp_doc       = "AudioStream(src_format, src_channels, src_rate, dst_format, dst_channels, dst_rate)\n--\n\n"
+                    "An audio format / channel / rate converter (SDL_NewAudioStream).\n"
+                    "\n"
+                    "Formats are SDL2.AUDIO_* constants. Put() audio in the source\n"
+                    "format and Get() it back in the destination format. Freed when the\n"
+                    "object is dropped.",
     .tp_methods   = PySDL_AudioStream_methods,
     .tp_init      = (initproc)PySDL_AudioStream_Type_init,
     .tp_new       = PyType_GenericNew

@@ -272,23 +272,87 @@ static PyObject * PySDL_IntersectFRectAndLine(PyObject *self, PyObject *args) {
 #endif
 
 PyMethodDef pysdl_rect_methods[] = {
-    { "HasIntersection",      PySDL_HasIntersection,      METH_VARARGS },
-    { "IntersectRect",        PySDL_IntersectRect,        METH_VARARGS },
-    { "UnionRect",            PySDL_UnionRect,            METH_VARARGS },
-    { "EnclosePoints",        PySDL_EnclosePoints,        METH_VARARGS },
-    { "IntersectRectAndLine", PySDL_IntersectRectAndLine, METH_VARARGS },
-    { "PointInRect",          PySDL_PointInRect,          METH_VARARGS },
-    { "RectEmpty",            PySDL_RectEmpty,            METH_O       },
-    { "RectEquals",           PySDL_RectEquals,           METH_VARARGS },
+    { "HasIntersection",      PySDL_HasIntersection,      METH_VARARGS,
+      "HasIntersection($module, a, b, /)\n--\n\n"
+      "Return True if rects a and b overlap.\n"
+      "\n"
+      "Rects are (x, y, w, h); a 2-item (x, y) rect is empty." },
+    { "IntersectRect",        PySDL_IntersectRect,        METH_VARARGS,
+      "IntersectRect($module, a, b, /)\n--\n\n"
+      "Return the overlap of rects a and b as (x, y, w, h), or None." },
+    { "UnionRect",            PySDL_UnionRect,            METH_VARARGS,
+      "UnionRect($module, a, b, /)\n--\n\n"
+      "Return the smallest rect (x, y, w, h) containing rects a and b." },
+    { "EnclosePoints",        PySDL_EnclosePoints,        METH_VARARGS,
+      "EnclosePoints($module, points, clip=None, /)\n--\n\n"
+      "Return the smallest rect (x, y, w, h) holding the points, or None.\n"
+      "\n"
+      "points is a sequence of (x, y). With a clip rect only the points\n"
+      "inside it count; None is returned when no point qualifies." },
+    { "IntersectRectAndLine", PySDL_IntersectRectAndLine, METH_VARARGS,
+      "IntersectRectAndLine($module, rect, line, /)\n--\n\n"
+      "Clip a line to rect and return it as (x1, y1, x2, y2), or None.\n"
+      "\n"
+      "line must be a tuple (x1, y1, x2, y2) of ints. None means the line\n"
+      "misses rect." },
+    { "PointInRect",          PySDL_PointInRect,          METH_VARARGS,
+      "PointInRect($module, point, rect, /)\n--\n\n"
+      "Return True if point (x, y) lies inside rect (x, y, w, h)." },
+    { "RectEmpty",            PySDL_RectEmpty,            METH_O,
+      "RectEmpty($module, rect, /)\n--\n\n"
+      "Return True if rect has no area (w <= 0 or h <= 0).\n"
+      "\n"
+      "A 2-item (x, y) rect is empty." },
+    { "RectEquals",           PySDL_RectEquals,           METH_VARARGS,
+      "RectEquals($module, a, b, /)\n--\n\n"
+      "Return True if rects a and b are identical." },
 #if SDL_VERSION_ATLEAST(2,0,22)
-    { "HasIntersectionF",     PySDL_HasIntersectionF,     METH_VARARGS },
-    { "IntersectFRect",       PySDL_IntersectFRect,       METH_VARARGS },
-    { "UnionFRect",           PySDL_UnionFRect,           METH_VARARGS },
-    { "PointInFRect",         PySDL_PointInFRect,         METH_VARARGS },
-    { "FRectEmpty",           PySDL_FRectEmpty,           METH_O       },
-    { "FRectEquals",          PySDL_FRectEquals,          METH_VARARGS },
-    { "EncloseFPoints",       PySDL_EncloseFPoints,       METH_VARARGS },
-    { "IntersectFRectAndLine", PySDL_IntersectFRectAndLine, METH_VARARGS },
+    { "HasIntersectionF",     PySDL_HasIntersectionF,     METH_VARARGS,
+      "HasIntersectionF($module, a, b, /)\n--\n\n"
+      "Return True if float rects a and b overlap.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "IntersectFRect",       PySDL_IntersectFRect,       METH_VARARGS,
+      "IntersectFRect($module, a, b, /)\n--\n\n"
+      "Return the overlap of float rects a and b as (x, y, w, h), or None.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "UnionFRect",           PySDL_UnionFRect,           METH_VARARGS,
+      "UnionFRect($module, a, b, /)\n--\n\n"
+      "Return the smallest float rect containing float rects a and b.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "PointInFRect",         PySDL_PointInFRect,         METH_VARARGS,
+      "PointInFRect($module, point, rect, /)\n--\n\n"
+      "Return True if float point (x, y) lies inside float rect rect.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "FRectEmpty",           PySDL_FRectEmpty,           METH_O,
+      "FRectEmpty($module, rect, /)\n--\n\n"
+      "Return True if float rect rect has no area (w <= 0 or h <= 0).\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "FRectEquals",          PySDL_FRectEquals,          METH_VARARGS,
+      "FRectEquals($module, a, b, /)\n--\n\n"
+      "Return True if float rects a and b are equal within float epsilon.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "EncloseFPoints",       PySDL_EncloseFPoints,       METH_VARARGS,
+      "EncloseFPoints($module, points, clip=None, /)\n--\n\n"
+      "Return the smallest float rect holding the points, or None.\n"
+      "\n"
+      "points is a sequence of (x, y). With a clip rect only the points\n"
+      "inside it count; None is returned when no point qualifies.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
+    { "IntersectFRectAndLine", PySDL_IntersectFRectAndLine, METH_VARARGS,
+      "IntersectFRectAndLine($module, rect, line, /)\n--\n\n"
+      "Clip a line to float rect and return (x1, y1, x2, y2), or None.\n"
+      "\n"
+      "line is any sequence (x1, y1, x2, y2). None means the line misses\n"
+      "rect.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
 #endif
     { NULL }
 };

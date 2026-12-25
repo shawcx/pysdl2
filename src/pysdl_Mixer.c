@@ -152,8 +152,17 @@ static PyObject * PySDL_Chunk_Free(PySDL_Chunk *self, PyObject *ign) {
 }
 
 static PyMethodDef PySDL_Chunk_methods[] = {
-    { "Volume", (PyCFunction)PySDL_Chunk_Volume, METH_VARARGS },
-    { "Free",   (PyCFunction)PySDL_Chunk_Free,   METH_NOARGS  },
+    { "Volume", (PyCFunction)PySDL_Chunk_Volume, METH_VARARGS,
+      "Volume($self, volume=-1, /)\n--\n\n"
+      "Set the chunk's volume and return the previous one.\n"
+      "\n"
+      "volume runs from 0 to SDL2.MIX_MAX_VOLUME; -1 only queries." },
+    { "Free",   (PyCFunction)PySDL_Chunk_Free,   METH_NOARGS,
+      "Free($self, /)\n--\n\n"
+      "Free the sample now, halting any channel playing it.\n"
+      "\n"
+      "Safe to call more than once; the Chunk then raises on use. A buffer\n"
+      "pinned by Mix_QuickLoad_RAW() is released." },
     { NULL }
 };
 
@@ -163,7 +172,18 @@ PyTypeObject PySDL_Chunk_Type = {
     .tp_basicsize = sizeof(PySDL_Chunk),
     .tp_dealloc   = (destructor)PySDL_Chunk_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Chunk(src): a sound sample from a path or the file's bytes (audio must be open)",
+    .tp_doc       = "Chunk(src)\n--\n\n"
+                    "A sound sample, decoded into the open audio device's format.\n"
+                    "\n"
+                    "src is a path (str or os.PathLike) or the file's bytes, in any\n"
+                    "format a chunk decoder handles (Mix_GetChunkDecoder()). The samples\n"
+                    "are copied, so nothing stays pinned. Audio must be open\n"
+                    "(Mix_OpenAudio()). Mix_QuickLoad_RAW() also returns a Chunk.\n"
+                    "\n"
+                    "While a Chunk plays, the binding holds a reference to it until its\n"
+                    "channel is reused or audio is fully closed, so a temporary passed\n"
+                    "to Mix_PlayChannel() plays to the end. Free(), or dropping the last\n"
+                    "reference, frees the sample.",
     .tp_methods   = PySDL_Chunk_methods,
     .tp_init      = (initproc)PySDL_Chunk_Type_init,
     .tp_new       = PyType_GenericNew
@@ -404,26 +424,106 @@ static PyObject * PySDL_Music_GetNumTracks(PySDL_Music *self, PyObject *ign) {
 #endif
 
 static PyMethodDef PySDL_Music_methods[] = {
-    { "Free",    (PyCFunction)PySDL_Music_Free,    METH_NOARGS  },
-    { "Play",    (PyCFunction)PySDL_Music_Play,    METH_VARARGS },
-    { "FadeIn",  (PyCFunction)PySDL_Music_FadeIn,  METH_VARARGS | METH_KEYWORDS },
-    { "GetType", (PyCFunction)PySDL_Music_GetType, METH_NOARGS  },
+    { "Free",    (PyCFunction)PySDL_Music_Free,    METH_NOARGS,
+      "Free($self, /)\n--\n\n"
+      "Free the music now, halting it if it is playing.\n"
+      "\n"
+      "Safe to call more than once; the Music then raises on use. A pinned\n"
+      "buffer is released, except for Music from before Mix_Quit(), which\n"
+      "is leaked together with its buffer." },
+    { "Play",    (PyCFunction)PySDL_Music_Play,    METH_VARARGS,
+      "Play($self, loops=0, /)\n--\n\n"
+      "Start playing this music, replacing any music already playing.\n"
+      "\n"
+      "loops 0 plays it once; -1 loops forever. If the current music is\n"
+      "fading out, this waits (GIL released) for the fade to finish." },
+    { "FadeIn",  (PyCFunction)PySDL_Music_FadeIn,  METH_VARARGS | METH_KEYWORDS,
+      "FadeIn($self, ms, loops=0, position=0.0)\n--\n\n"
+      "Start playing this music, fading in over ms milliseconds.\n"
+      "\n"
+      "position is where to start, in seconds (Mix_FadeInMusicPos). loops\n"
+      "and the replacing of current music work as in Play()." },
+    { "GetType", (PyCFunction)PySDL_Music_GetType, METH_NOARGS,
+      "GetType($self, /)\n--\n\n"
+      "Return the music's decoder type, an SDL2.MUS_* value." },
 #if SDL_MIXER_VERSION_ATLEAST(2,6,0)
-    { "GetTitle",          (PyCFunction)PySDL_Music_GetTitle,          METH_NOARGS },
-    { "GetTitleTag",       (PyCFunction)PySDL_Music_GetTitleTag,       METH_NOARGS },
-    { "GetArtistTag",      (PyCFunction)PySDL_Music_GetArtistTag,      METH_NOARGS },
-    { "GetAlbumTag",       (PyCFunction)PySDL_Music_GetAlbumTag,       METH_NOARGS },
-    { "GetCopyrightTag",   (PyCFunction)PySDL_Music_GetCopyrightTag,   METH_NOARGS },
-    { "Duration",          (PyCFunction)PySDL_Music_Duration,          METH_NOARGS },
-    { "GetPosition",       (PyCFunction)PySDL_Music_GetPosition,       METH_NOARGS },
-    { "GetLoopStartTime",  (PyCFunction)PySDL_Music_GetLoopStartTime,  METH_NOARGS },
-    { "GetLoopEndTime",    (PyCFunction)PySDL_Music_GetLoopEndTime,    METH_NOARGS },
-    { "GetLoopLengthTime", (PyCFunction)PySDL_Music_GetLoopLengthTime, METH_NOARGS },
-    { "GetVolume",         (PyCFunction)PySDL_Music_GetVolume,         METH_NOARGS },
+    { "GetTitle",          (PyCFunction)PySDL_Music_GetTitle,          METH_NOARGS,
+      "GetTitle($self, /)\n--\n\n"
+      "Return the title tag, else the file name, else ''.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetTitleTag",       (PyCFunction)PySDL_Music_GetTitleTag,       METH_NOARGS,
+      "GetTitleTag($self, /)\n--\n\n"
+      "Return the title tag, or '' if there is none.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetArtistTag",      (PyCFunction)PySDL_Music_GetArtistTag,      METH_NOARGS,
+      "GetArtistTag($self, /)\n--\n\n"
+      "Return the artist tag, or '' if there is none.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetAlbumTag",       (PyCFunction)PySDL_Music_GetAlbumTag,       METH_NOARGS,
+      "GetAlbumTag($self, /)\n--\n\n"
+      "Return the album tag, or '' if there is none.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetCopyrightTag",   (PyCFunction)PySDL_Music_GetCopyrightTag,   METH_NOARGS,
+      "GetCopyrightTag($self, /)\n--\n\n"
+      "Return the copyright tag, or '' if there is none.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "Duration",          (PyCFunction)PySDL_Music_Duration,          METH_NOARGS,
+      "Duration($self, /)\n--\n\n"
+      "Return the music's length in seconds, or -1.0 if unknown.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetPosition",       (PyCFunction)PySDL_Music_GetPosition,       METH_NOARGS,
+      "GetPosition($self, /)\n--\n\n"
+      "Return the playback position in seconds, or -1.0 if unsupported.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetLoopStartTime",  (PyCFunction)PySDL_Music_GetLoopStartTime,  METH_NOARGS,
+      "GetLoopStartTime($self, /)\n--\n\n"
+      "Return the loop start in seconds, or -1.0 if there is no loop.\n"
+      "\n"
+      "-1.0 also means the format does not report loop points.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetLoopEndTime",    (PyCFunction)PySDL_Music_GetLoopEndTime,    METH_NOARGS,
+      "GetLoopEndTime($self, /)\n--\n\n"
+      "Return the loop end in seconds, or -1.0 if there is no loop.\n"
+      "\n"
+      "-1.0 also means the format does not report loop points.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetLoopLengthTime", (PyCFunction)PySDL_Music_GetLoopLengthTime, METH_NOARGS,
+      "GetLoopLengthTime($self, /)\n--\n\n"
+      "Return the loop length in seconds, or -1.0 if there is no loop.\n"
+      "\n"
+      "-1.0 also means the format does not report loop points.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "GetVolume",         (PyCFunction)PySDL_Music_GetVolume,         METH_NOARGS,
+      "GetVolume($self, /)\n--\n\n"
+      "Return this music's volume, 0 to SDL2.MIX_MAX_VOLUME.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
 #endif
 #if SDL_MIXER_VERSION_ATLEAST(2,8,0)
-    { "StartTrack",   (PyCFunction)PySDL_Music_StartTrack,   METH_O      },
-    { "GetNumTracks", (PyCFunction)PySDL_Music_GetNumTracks, METH_NOARGS },
+    { "StartTrack",   (PyCFunction)PySDL_Music_StartTrack,   METH_O,
+      "StartTrack($self, track, /)\n--\n\n"
+      "Start playing track number track (0 is the first) of this music.\n"
+      "\n"
+      "Only GME formats have tracks.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.8.0." },
+    { "GetNumTracks", (PyCFunction)PySDL_Music_GetNumTracks, METH_NOARGS,
+      "GetNumTracks($self, /)\n--\n\n"
+      "Return the number of tracks, or -1 if the format has none.\n"
+      "\n"
+      "Only GME formats have tracks.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.8.0." },
 #endif
     { NULL }
 };
@@ -434,7 +534,19 @@ PyTypeObject PySDL_Music_Type = {
     .tp_basicsize = sizeof(PySDL_Music),
     .tp_dealloc   = (destructor)PySDL_Music_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Music(src, type=MUS_NONE): music from a path or the file's bytes",
+    .tp_doc       = "Music(src, type=SDL2.MUS_NONE)\n--\n\n"
+                    "Music for SDL_mixer's single music stream, decoded as it plays.\n"
+                    "\n"
+                    "src is a path (str or os.PathLike) or the file's bytes. Music reads\n"
+                    "its source for its whole life, so bytes are pinned until the Music\n"
+                    "is freed. type forces a decoder (SDL2.MUS_OGG, ...); SDL2.MUS_NONE\n"
+                    "detects it from the data and, for a str path, the file extension.\n"
+                    "\n"
+                    "Play() and FadeIn() make the binding hold a reference until other\n"
+                    "music starts or audio is fully closed. Free(), or dropping the last\n"
+                    "reference, frees it (halting it if it plays). Mix_Quit() may unload\n"
+                    "its decoder, so Music loaded before a Mix_Quit() raises on every use\n"
+                    "and is leaked rather than freed.",
     .tp_methods   = PySDL_Music_methods,
     .tp_init      = (initproc)PySDL_Music_Type_init,
     .tp_new       = PyType_GenericNew
@@ -1296,85 +1408,403 @@ static PyObject * PySDL_Mix_UnregisterAllEffects(PyObject *self, PyObject *arg) 
 //=========================================================
 
 PyMethodDef pysdl_mixer_methods[] = {
-    { "Mix_Init",               PySDL_Mix_Init,               METH_VARARGS },
-    { "Mix_Quit",               PySDL_Mix_Quit,               METH_NOARGS  },
-    { "Mix_Linked_Version",     PySDL_Mix_Linked_Version,     METH_NOARGS  },
-    { "Mix_OpenAudio",          (PyCFunction)PySDL_Mix_OpenAudio, METH_VARARGS | METH_KEYWORDS },
-    { "Mix_CloseAudio",         PySDL_Mix_CloseAudio,         METH_NOARGS  },
-    { "Mix_QuerySpec",          PySDL_Mix_QuerySpec,          METH_NOARGS  },
-    { "Mix_AllocateChannels",   PySDL_Mix_AllocateChannels,   METH_VARARGS },
-    { "Mix_ReserveChannels",    PySDL_Mix_ReserveChannels,    METH_O       },
-    { "Mix_QuickLoad_RAW",      PySDL_Mix_QuickLoad_RAW,      METH_O       },
+    { "Mix_Init",               PySDL_Mix_Init,               METH_VARARGS,
+      "Mix_Init($module, flags=0, /)\n--\n\n"
+      "Load the decoders named by flags and return the flags now loaded.\n"
+      "\n"
+      "flags is an OR of SDL2.MIX_INIT_* values; 0 only queries. Raises\n"
+      "SDL2.error if any requested decoder could not be loaded." },
+    { "Mix_Quit",               PySDL_Mix_Quit,               METH_NOARGS,
+      "Mix_Quit($module, /)\n--\n\n"
+      "Unload the decoder libraries loaded by Mix_Init().\n"
+      "\n"
+      "Every existing Music object becomes invalid: it raises on use and is\n"
+      "leaked rather than freed. Load music again afterwards." },
+    { "Mix_Linked_Version",     PySDL_Mix_Linked_Version,     METH_NOARGS,
+      "Mix_Linked_Version($module, /)\n--\n\n"
+      "Return the SDL_mixer version in use as (major, minor, patch)." },
+    { "Mix_OpenAudio",          (PyCFunction)PySDL_Mix_OpenAudio, METH_VARARGS | METH_KEYWORDS,
+      "Mix_OpenAudio($module, frequency=SDL2.MIX_DEFAULT_FREQUENCY, "
+      "format=SDL2.MIX_DEFAULT_FORMAT, channels=SDL2.MIX_DEFAULT_CHANNELS, "
+      "chunksize=2048, device=None, allowed_changes=0)\n--\n\n"
+      "Open the audio device for mixing (Mix_OpenAudioDevice).\n"
+      "\n"
+      "format is an SDL2.AUDIO_* sample format and chunksize the buffer\n"
+      "size in sample frames. device names an output device (None: the\n"
+      "default) and allowed_changes is an OR of SDL2.AUDIO_ALLOW_* flags;\n"
+      "both are ignored before SDL_mixer 2.0.2. Opens are counted: call\n"
+      "Mix_CloseAudio() once for each." },
+    { "Mix_CloseAudio",         PySDL_Mix_CloseAudio,         METH_NOARGS,
+      "Mix_CloseAudio($module, /)\n--\n\n"
+      "Undo one Mix_OpenAudio(); the device closes with the last one.\n"
+      "\n"
+      "Once it is closed, the binding drops the references it held to\n"
+      "playing Chunk and Music objects." },
+    { "Mix_QuerySpec",          PySDL_Mix_QuerySpec,          METH_NOARGS,
+      "Mix_QuerySpec($module, /)\n--\n\n"
+      "Return the open device's (frequency, format, channels).\n"
+      "\n"
+      "format is an SDL2.AUDIO_* value. Raises SDL2.error if audio is not\n"
+      "open." },
+    { "Mix_AllocateChannels",   PySDL_Mix_AllocateChannels,   METH_VARARGS,
+      "Mix_AllocateChannels($module, count=-1, /)\n--\n\n"
+      "Set the number of mixing channels; return how many there are now.\n"
+      "\n"
+      "-1 only queries. Shrinking halts the channels removed, and the\n"
+      "binding drops its references to their chunks." },
+    { "Mix_ReserveChannels",    PySDL_Mix_ReserveChannels,    METH_O,
+      "Mix_ReserveChannels($module, num, /)\n--\n\n"
+      "Reserve channels 0 to num - 1; return how many were reserved.\n"
+      "\n"
+      "Playing on channel -1 never picks a reserved channel. 0 reserves\n"
+      "none." },
+    { "Mix_QuickLoad_RAW",      PySDL_Mix_QuickLoad_RAW,      METH_O,
+      "Mix_QuickLoad_RAW($module, data, /)\n--\n\n"
+      "Return a Chunk that plays data in place, without copying it.\n"
+      "\n"
+      "data is any bytes-like object of raw samples already in the open\n"
+      "device's format (Mix_QuerySpec()). The buffer stays pinned for the\n"
+      "Chunk's lifetime. Raises OverflowError for 4 GiB or more." },
 
-    { "Mix_GetNumChunkDecoders", PySDL_Mix_GetNumChunkDecoders, METH_NOARGS },
-    { "Mix_GetChunkDecoder",     PySDL_Mix_GetChunkDecoder,     METH_O      },
-    { "Mix_GetNumMusicDecoders", PySDL_Mix_GetNumMusicDecoders, METH_NOARGS },
-    { "Mix_GetMusicDecoder",     PySDL_Mix_GetMusicDecoder,     METH_O      },
-    { "Mix_SetSoundFonts",      PySDL_Mix_SetSoundFonts,      METH_O       },
-    { "Mix_GetSoundFonts",      PySDL_Mix_GetSoundFonts,      METH_NOARGS  },
-    { "Mix_EachSoundFont",      PySDL_Mix_EachSoundFont,      METH_O       },
-    { "Mix_SetMusicCMD",        PySDL_Mix_SetMusicCMD,        METH_O       },
-    { "Mix_SetSynchroValue",    PySDL_Mix_SetSynchroValue,    METH_O       },
-    { "Mix_GetSynchroValue",    PySDL_Mix_GetSynchroValue,    METH_NOARGS  },
+    { "Mix_GetNumChunkDecoders", PySDL_Mix_GetNumChunkDecoders, METH_NOARGS,
+      "Mix_GetNumChunkDecoders($module, /)\n--\n\n"
+      "Return the number of chunk (sample) decoders available." },
+    { "Mix_GetChunkDecoder",     PySDL_Mix_GetChunkDecoder,     METH_O,
+      "Mix_GetChunkDecoder($module, index, /)\n--\n\n"
+      "Return the name of chunk decoder index (e.g. 'WAVE'), or None." },
+    { "Mix_GetNumMusicDecoders", PySDL_Mix_GetNumMusicDecoders, METH_NOARGS,
+      "Mix_GetNumMusicDecoders($module, /)\n--\n\n"
+      "Return the number of music decoders available." },
+    { "Mix_GetMusicDecoder",     PySDL_Mix_GetMusicDecoder,     METH_O,
+      "Mix_GetMusicDecoder($module, index, /)\n--\n\n"
+      "Return the name of music decoder index (e.g. 'OGG'), or None." },
+    { "Mix_SetSoundFonts",      PySDL_Mix_SetSoundFonts,      METH_O,
+      "Mix_SetSoundFonts($module, paths, /)\n--\n\n"
+      "Set the MIDI sound fonts: a ';'-separated str of paths, or None.\n"
+      "\n"
+      "None forgets the paths set before, so the default search applies." },
+    { "Mix_GetSoundFonts",      PySDL_Mix_GetSoundFonts,      METH_NOARGS,
+      "Mix_GetSoundFonts($module, /)\n--\n\n"
+      "Return the sound font paths in use as a ';'-separated str, or None.\n"
+      "\n"
+      "These are the paths set by Mix_SetSoundFonts(), else the\n"
+      "SDL_SOUNDFONTS environment variable, else fonts SDL_mixer finds in\n"
+      "common locations." },
+    { "Mix_EachSoundFont",      PySDL_Mix_EachSoundFont,      METH_O,
+      "Mix_EachSoundFont($module, callback, /)\n--\n\n"
+      "Call callback(path) for each sound font path until one returns true.\n"
+      "\n"
+      "Return True if a call returned true, else False (also when there are\n"
+      "no paths). Runs on the calling thread; an exception from callback\n"
+      "stops the iteration and propagates." },
+    { "Mix_SetMusicCMD",        PySDL_Mix_SetMusicCMD,        METH_O,
+      "Mix_SetMusicCMD($module, command, /)\n--\n\n"
+      "Play music through an external command, or stop doing so (None).\n"
+      "\n"
+      "Halts the current music. It applies to Music loaded afterwards from\n"
+      "a str path with type SDL2.MUS_NONE: command runs with the file name\n"
+      "as its last argument and makes the sound itself, outside the mixer." },
+    { "Mix_SetSynchroValue",    PySDL_Mix_SetSynchroValue,    METH_O,
+      "Mix_SetSynchroValue($module, value, /)\n--\n\n"
+      "Obsolete: no SDL_mixer decoder supports a synchro value.\n"
+      "\n"
+      "SDL_mixer ignores value and reports failure, so this always raises\n"
+      "SDL2.error." },
+    { "Mix_GetSynchroValue",    PySDL_Mix_GetSynchroValue,    METH_NOARGS,
+      "Mix_GetSynchroValue($module, /)\n--\n\n"
+      "Return the synchro value: -1, since no decoder supports one." },
 
-    { "Mix_PlayChannel",        (PyCFunction)PySDL_Mix_PlayChannel,   METH_VARARGS | METH_KEYWORDS },
-    { "Mix_FadeInChannel",      (PyCFunction)PySDL_Mix_FadeInChannel, METH_VARARGS | METH_KEYWORDS },
-    { "Mix_GetChunk",           PySDL_Mix_GetChunk,           METH_O       },
-    { "Mix_Volume",             PySDL_Mix_Volume,             METH_VARARGS },
-    { "Mix_HaltChannel",        PySDL_Mix_HaltChannel,        METH_O       },
-    { "Mix_ExpireChannel",      PySDL_Mix_ExpireChannel,      METH_VARARGS },
-    { "Mix_FadeOutChannel",     PySDL_Mix_FadeOutChannel,     METH_VARARGS },
-    { "Mix_FadingChannel",      PySDL_Mix_FadingChannel,      METH_O       },
-    { "Mix_Pause",              PySDL_Mix_Pause,              METH_O       },
-    { "Mix_Resume",             PySDL_Mix_Resume,             METH_O       },
-    { "Mix_Paused",             PySDL_Mix_Paused,             METH_O       },
-    { "Mix_Playing",            PySDL_Mix_Playing,            METH_O       },
+    { "Mix_PlayChannel",        (PyCFunction)PySDL_Mix_PlayChannel,   METH_VARARGS | METH_KEYWORDS,
+      "Mix_PlayChannel($module, channel, chunk, loops=0, ticks=-1)\n--\n\n"
+      "Play chunk on channel and return the channel used.\n"
+      "\n"
+      "channel -1 picks the first free unreserved channel; a given channel\n"
+      "stops what it was playing. loops is the number of extra repeats (-1:\n"
+      "loop forever) and ticks caps the play time in milliseconds (-1: no\n"
+      "limit). The binding holds a reference to chunk until the channel is\n"
+      "reused or audio is fully closed." },
+    { "Mix_FadeInChannel",      (PyCFunction)PySDL_Mix_FadeInChannel, METH_VARARGS | METH_KEYWORDS,
+      "Mix_FadeInChannel($module, channel, chunk, loops, ms, ticks=-1)\n--\n\n"
+      "Play chunk on channel, fading in over ms milliseconds.\n"
+      "\n"
+      "Return the channel used. channel, loops and ticks work as in\n"
+      "Mix_PlayChannel(), and chunk is kept alive the same way." },
+    { "Mix_GetChunk",           PySDL_Mix_GetChunk,           METH_O,
+      "Mix_GetChunk($module, channel, /)\n--\n\n"
+      "Return the Chunk playing (or last played) on channel, or None." },
+    { "Mix_Volume",             PySDL_Mix_Volume,             METH_VARARGS,
+      "Mix_Volume($module, channel, volume=-1, /)\n--\n\n"
+      "Set a channel's volume and return its previous volume.\n"
+      "\n"
+      "volume runs from 0 to SDL2.MIX_MAX_VOLUME; -1 only queries. Channel\n"
+      "-1 sets every channel and returns their average previous volume." },
+    { "Mix_HaltChannel",        PySDL_Mix_HaltChannel,        METH_O,
+      "Mix_HaltChannel($module, channel, /)\n--\n\n"
+      "Stop channel now; -1 stops every channel.\n"
+      "\n"
+      "A Mix_ChannelFinished() callback runs on this thread before this\n"
+      "returns." },
+    { "Mix_ExpireChannel",      PySDL_Mix_ExpireChannel,      METH_VARARGS,
+      "Mix_ExpireChannel($module, channel, ticks, /)\n--\n\n"
+      "Stop channel after ticks milliseconds; return how many changed.\n"
+      "\n"
+      "ticks <= 0 cancels a pending expiry. Channel -1 sets every channel." },
+    { "Mix_FadeOutChannel",     PySDL_Mix_FadeOutChannel,     METH_VARARGS,
+      "Mix_FadeOutChannel($module, channel, ms, /)\n--\n\n"
+      "Fade channel out over ms milliseconds, then stop it.\n"
+      "\n"
+      "Return how many channels started fading. Channel -1 fades every\n"
+      "channel." },
+    { "Mix_FadingChannel",      PySDL_Mix_FadingChannel,      METH_O,
+      "Mix_FadingChannel($module, channel, /)\n--\n\n"
+      "Return the channel's fade state, an SDL2.MIX_* fading constant.\n"
+      "\n"
+      "That is SDL2.MIX_NO_FADING (also for a channel that does not\n"
+      "exist), SDL2.MIX_FADING_OUT or SDL2.MIX_FADING_IN." },
+    { "Mix_Pause",              PySDL_Mix_Pause,              METH_O,
+      "Mix_Pause($module, channel, /)\n--\n\n"
+      "Pause channel; -1 pauses every channel." },
+    { "Mix_Resume",             PySDL_Mix_Resume,             METH_O,
+      "Mix_Resume($module, channel, /)\n--\n\n"
+      "Resume a paused channel; -1 resumes every channel." },
+    { "Mix_Paused",             PySDL_Mix_Paused,             METH_O,
+      "Mix_Paused($module, channel, /)\n--\n\n"
+      "Return 1 if channel is paused, else 0; -1 counts paused channels." },
+    { "Mix_Playing",            PySDL_Mix_Playing,            METH_O,
+      "Mix_Playing($module, channel, /)\n--\n\n"
+      "Return 1 if channel is playing, else 0; -1 counts playing channels.\n"
+      "\n"
+      "A paused channel counts as playing." },
 
-    { "Mix_GroupChannel",       PySDL_Mix_GroupChannel,       METH_VARARGS },
-    { "Mix_GroupChannels",      PySDL_Mix_GroupChannels,      METH_VARARGS },
-    { "Mix_GroupAvailable",     PySDL_Mix_GroupAvailable,     METH_O       },
-    { "Mix_GroupCount",         PySDL_Mix_GroupCount,         METH_O       },
-    { "Mix_GroupOldest",        PySDL_Mix_GroupOldest,        METH_O       },
-    { "Mix_GroupNewer",         PySDL_Mix_GroupNewer,         METH_O       },
-    { "Mix_HaltGroup",          PySDL_Mix_HaltGroup,          METH_O       },
-    { "Mix_FadeOutGroup",       PySDL_Mix_FadeOutGroup,       METH_VARARGS },
+    { "Mix_GroupChannel",       PySDL_Mix_GroupChannel,       METH_VARARGS,
+      "Mix_GroupChannel($module, channel, tag, /)\n--\n\n"
+      "Put channel in group tag; return False if there is no such channel.\n"
+      "\n"
+      "A channel has one tag; -1, the default, is the group of all\n"
+      "channels." },
+    { "Mix_GroupChannels",      PySDL_Mix_GroupChannels,      METH_VARARGS,
+      "Mix_GroupChannels($module, first, last, tag, /)\n--\n\n"
+      "Put channels first to last (inclusive) in group tag.\n"
+      "\n"
+      "Return how many channels were tagged." },
+    { "Mix_GroupAvailable",     PySDL_Mix_GroupAvailable,     METH_O,
+      "Mix_GroupAvailable($module, tag, /)\n--\n\n"
+      "Return the first channel in group tag that is not playing, or -1.\n"
+      "\n"
+      "Tag -1 searches every channel." },
+    { "Mix_GroupCount",         PySDL_Mix_GroupCount,         METH_O,
+      "Mix_GroupCount($module, tag, /)\n--\n\n"
+      "Return the number of channels in group tag; -1 counts them all." },
+    { "Mix_GroupOldest",        PySDL_Mix_GroupOldest,        METH_O,
+      "Mix_GroupOldest($module, tag, /)\n--\n\n"
+      "Return the longest-playing channel in group tag, or -1 if none plays." },
+    { "Mix_GroupNewer",         PySDL_Mix_GroupNewer,         METH_O,
+      "Mix_GroupNewer($module, tag, /)\n--\n\n"
+      "Return the most recently started channel in group tag, or -1.\n"
+      "\n"
+      "-1 means no channel in the group is playing." },
+    { "Mix_HaltGroup",          PySDL_Mix_HaltGroup,          METH_O,
+      "Mix_HaltGroup($module, tag, /)\n--\n\n"
+      "Stop every channel in group tag; always return 0.\n"
+      "\n"
+      "Mix_ChannelFinished() callbacks run on this thread before this\n"
+      "returns." },
+    { "Mix_FadeOutGroup",       PySDL_Mix_FadeOutGroup,       METH_VARARGS,
+      "Mix_FadeOutGroup($module, tag, ms, /)\n--\n\n"
+      "Fade out every channel in group tag over ms milliseconds.\n"
+      "\n"
+      "Each stops when its fade ends. Return how many channels started\n"
+      "fading." },
 
-    { "Mix_SetPanning",         PySDL_Mix_SetPanning,         METH_VARARGS },
-    { "Mix_SetPosition",        PySDL_Mix_SetPosition,        METH_VARARGS },
-    { "Mix_SetDistance",        PySDL_Mix_SetDistance,        METH_VARARGS },
-    { "Mix_SetReverseStereo",   PySDL_Mix_SetReverseStereo,   METH_VARARGS },
-    { "Mix_RegisterEffect",     (PyCFunction)PySDL_Mix_RegisterEffect, METH_VARARGS | METH_KEYWORDS },
-    { "Mix_UnregisterEffect",   PySDL_Mix_UnregisterEffect,   METH_VARARGS },
-    { "Mix_UnregisterAllEffects", PySDL_Mix_UnregisterAllEffects, METH_O   },
+    { "Mix_SetPanning",         PySDL_Mix_SetPanning,         METH_VARARGS,
+      "Mix_SetPanning($module, channel, left, right, /)\n--\n\n"
+      "Pan channel by setting its left and right volumes, 0 to 255.\n"
+      "\n"
+      "Values are taken modulo 256; 255, 255 removes the effect. Channel\n"
+      "SDL2.MIX_CHANNEL_POST pans the final mix. Like every effect, it is\n"
+      "dropped when the channel stops." },
+    { "Mix_SetPosition",        PySDL_Mix_SetPosition,        METH_VARARGS,
+      "Mix_SetPosition($module, channel, angle, distance, /)\n--\n\n"
+      "Place channel's sound around the listener.\n"
+      "\n"
+      "angle is in degrees, clockwise from 0 (straight ahead); distance\n"
+      "runs from 0 (at the listener) to 255 (far). 0, 0 removes the effect.\n"
+      "Channel SDL2.MIX_CHANNEL_POST positions the final mix. Like every\n"
+      "effect, it is dropped when the channel stops." },
+    { "Mix_SetDistance",        PySDL_Mix_SetDistance,        METH_VARARGS,
+      "Mix_SetDistance($module, channel, distance, /)\n--\n\n"
+      "Attenuate channel as if at distance, 0 (near) to 255 (far).\n"
+      "\n"
+      "0 removes the effect. Channel SDL2.MIX_CHANNEL_POST applies it to\n"
+      "the final mix. Like every effect, it is dropped when the channel\n"
+      "stops." },
+    { "Mix_SetReverseStereo",   PySDL_Mix_SetReverseStereo,   METH_VARARGS,
+      "Mix_SetReverseStereo($module, channel, flip, /)\n--\n\n"
+      "Swap channel's left and right outputs if flip is true.\n"
+      "\n"
+      "A false flip removes the effect. Channel SDL2.MIX_CHANNEL_POST\n"
+      "applies it to the final mix. Like every effect, it is dropped when\n"
+      "the channel stops." },
+    { "Mix_RegisterEffect",     (PyCFunction)PySDL_Mix_RegisterEffect, METH_VARARGS | METH_KEYWORDS,
+      "Mix_RegisterEffect($module, channel, effect, done=None)\n--\n\n"
+      "Run effect(channel, data) on every buffer that channel mixes.\n"
+      "\n"
+      "data is the channel's audio as bytes in the device format. effect\n"
+      "returns None to leave it, or bytes of the same length to replace it;\n"
+      "any other result is reported and ignored. Channel\n"
+      "SDL2.MIX_CHANNEL_POST runs it on the final mix. A channel's effects\n"
+      "run in registration order, on the audio thread with the device\n"
+      "locked, and exceptions are printed.\n"
+      "\n"
+      "done(channel), if given, runs once the effect is removed. SDL_mixer\n"
+      "removes all of a channel's effects when it stops; done then runs on\n"
+      "the audio thread, or on the thread that stopped the channel.\n"
+      "Mix_UnregisterEffect() and Mix_UnregisterAllEffects() run it on the\n"
+      "calling thread." },
+    { "Mix_UnregisterEffect",   PySDL_Mix_UnregisterEffect,   METH_VARARGS,
+      "Mix_UnregisterEffect($module, channel, effect, /)\n--\n\n"
+      "Remove the first registration of effect (by identity) from channel.\n"
+      "\n"
+      "Its done(channel) runs before this returns. Raises ValueError if\n"
+      "effect is not registered on that channel." },
+    { "Mix_UnregisterAllEffects", PySDL_Mix_UnregisterAllEffects, METH_O,
+      "Mix_UnregisterAllEffects($module, channel, /)\n--\n\n"
+      "Remove every effect from channel, positional ones included.\n"
+      "\n"
+      "That covers Mix_RegisterEffect() effects, whose done callbacks run\n"
+      "before this returns, and the panning, position, distance and\n"
+      "reverse-stereo effects." },
 
-    { "Mix_VolumeMusic",        PySDL_Mix_VolumeMusic,        METH_VARARGS },
-    { "Mix_HaltMusic",          PySDL_Mix_HaltMusic,          METH_NOARGS  },
-    { "Mix_FadeOutMusic",       PySDL_Mix_FadeOutMusic,       METH_O       },
-    { "Mix_FadingMusic",        PySDL_Mix_FadingMusic,        METH_NOARGS  },
-    { "Mix_PauseMusic",         PySDL_Mix_PauseMusic,         METH_NOARGS  },
-    { "Mix_ResumeMusic",        PySDL_Mix_ResumeMusic,        METH_NOARGS  },
-    { "Mix_RewindMusic",        PySDL_Mix_RewindMusic,        METH_NOARGS  },
-    { "Mix_PausedMusic",        PySDL_Mix_PausedMusic,        METH_NOARGS  },
-    { "Mix_PlayingMusic",       PySDL_Mix_PlayingMusic,       METH_NOARGS  },
-    { "Mix_SetMusicPosition",   PySDL_Mix_SetMusicPosition,   METH_O       },
+    { "Mix_VolumeMusic",        PySDL_Mix_VolumeMusic,        METH_VARARGS,
+      "Mix_VolumeMusic($module, volume=-1, /)\n--\n\n"
+      "Set the music volume and return the previous one.\n"
+      "\n"
+      "volume runs from 0 to SDL2.MIX_MAX_VOLUME; -1 only queries." },
+    { "Mix_HaltMusic",          PySDL_Mix_HaltMusic,          METH_NOARGS,
+      "Mix_HaltMusic($module, /)\n--\n\n"
+      "Stop the music now; always return 0.\n"
+      "\n"
+      "If music was playing, a Mix_HookMusicFinished() callback runs on\n"
+      "this thread before this returns." },
+    { "Mix_FadeOutMusic",       PySDL_Mix_FadeOutMusic,       METH_O,
+      "Mix_FadeOutMusic($module, ms, /)\n--\n\n"
+      "Fade the music out over ms milliseconds, then stop it.\n"
+      "\n"
+      "Return True if the fade started (ms <= 0 stops the music at once),\n"
+      "False if no music is playing or audio is not open." },
+    { "Mix_FadingMusic",        PySDL_Mix_FadingMusic,        METH_NOARGS,
+      "Mix_FadingMusic($module, /)\n--\n\n"
+      "Return the music's fade state, an SDL2.MIX_* fading constant.\n"
+      "\n"
+      "That is SDL2.MIX_NO_FADING (also when no music is playing),\n"
+      "SDL2.MIX_FADING_OUT or SDL2.MIX_FADING_IN." },
+    { "Mix_PauseMusic",         PySDL_Mix_PauseMusic,         METH_NOARGS,
+      "Mix_PauseMusic($module, /)\n--\n\n"
+      "Pause the music." },
+    { "Mix_ResumeMusic",        PySDL_Mix_ResumeMusic,        METH_NOARGS,
+      "Mix_ResumeMusic($module, /)\n--\n\n"
+      "Resume paused music." },
+    { "Mix_RewindMusic",        PySDL_Mix_RewindMusic,        METH_NOARGS,
+      "Mix_RewindMusic($module, /)\n--\n\n"
+      "Rewind the music to its start." },
+    { "Mix_PausedMusic",        PySDL_Mix_PausedMusic,        METH_NOARGS,
+      "Mix_PausedMusic($module, /)\n--\n\n"
+      "Return 1 if the music is paused, else 0." },
+    { "Mix_PlayingMusic",       PySDL_Mix_PlayingMusic,       METH_NOARGS,
+      "Mix_PlayingMusic($module, /)\n--\n\n"
+      "Return 1 if music is playing, else 0.\n"
+      "\n"
+      "Paused music counts as playing." },
+    { "Mix_SetMusicPosition",   PySDL_Mix_SetMusicPosition,   METH_O,
+      "Mix_SetMusicPosition($module, position, /)\n--\n\n"
+      "Seek the playing music to position.\n"
+      "\n"
+      "position is in seconds for most formats and the pattern order for\n"
+      "MOD music. Not every format can seek." },
 
-    { "Mix_ChannelFinished",    PySDL_Mix_ChannelFinished,    METH_O       },
-    { "Mix_HookMusicFinished",  PySDL_Mix_HookMusicFinished,  METH_O       },
-    { "Mix_SetPostMix",         PySDL_Mix_SetPostMix,         METH_O       },
-    { "Mix_HookMusic",          PySDL_Mix_HookMusic,          METH_O       },
-    { "Mix_GetMusicHookData",   PySDL_Mix_GetMusicHookData,   METH_NOARGS  },
+    { "Mix_ChannelFinished",    PySDL_Mix_ChannelFinished,    METH_O,
+      "Mix_ChannelFinished($module, callback, /)\n--\n\n"
+      "Call callback(channel) whenever a channel stops; None removes it.\n"
+      "\n"
+      "It runs when a channel finishes, expires, fades out or is halted: on\n"
+      "the audio thread with the device locked, or on the thread whose call\n"
+      "(Mix_HaltChannel(), ...) stopped the channel, before that call\n"
+      "returns. Its return value is ignored and exceptions are printed. A\n"
+      "new callback replaces the previous one." },
+    { "Mix_HookMusicFinished",  PySDL_Mix_HookMusicFinished,  METH_O,
+      "Mix_HookMusicFinished($module, callback, /)\n--\n\n"
+      "Call callback() whenever the music stops; None removes it.\n"
+      "\n"
+      "It runs when the music ends or is halted: on the audio thread with\n"
+      "the device locked, or on the thread whose call (Mix_HaltMusic(),\n"
+      "...) stopped it, before that call returns. Its return value is\n"
+      "ignored and exceptions are printed. A new callback replaces the\n"
+      "previous one." },
+    { "Mix_SetPostMix",         PySDL_Mix_SetPostMix,         METH_O,
+      "Mix_SetPostMix($module, callback, /)\n--\n\n"
+      "Call callback(data) on every final mixed buffer; None removes it.\n"
+      "\n"
+      "data is the buffer as bytes in the device format. The callback\n"
+      "returns None to leave it or bytes of the same length to replace it;\n"
+      "anything else is reported and ignored. It runs on the audio thread\n"
+      "with the device locked, and exceptions are printed. A new callback\n"
+      "replaces the previous one." },
+    { "Mix_HookMusic",          PySDL_Mix_HookMusic,          METH_O,
+      "Mix_HookMusic($module, callback, /)\n--\n\n"
+      "Make the music with callback(nbytes); None restores normal music.\n"
+      "\n"
+      "While a hook is set, no Music plays: the callback returns up to\n"
+      "nbytes bytes of samples in the device format, and the chunks are\n"
+      "mixed over them. A short result (or None) leaves the rest silent;\n"
+      "extra bytes are dropped. It runs on the audio thread with the device\n"
+      "locked, and exceptions are printed. Mix_GetMusicHookData() returns\n"
+      "the callable." },
+    { "Mix_GetMusicHookData",   PySDL_Mix_GetMusicHookData,   METH_NOARGS,
+      "Mix_GetMusicHookData($module, /)\n--\n\n"
+      "Return the callable set by Mix_HookMusic(), or None." },
 #if SDL_MIXER_VERSION_ATLEAST(2,0,2)
-    { "Mix_HasChunkDecoder",    PySDL_Mix_HasChunkDecoder,    METH_O       },
+    { "Mix_HasChunkDecoder",    PySDL_Mix_HasChunkDecoder,    METH_O,
+      "Mix_HasChunkDecoder($module, name, /)\n--\n\n"
+      "Return True if the chunk decoder name (e.g. 'MP3') is available.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.0.2." },
 #endif
 #if SDL_MIXER_VERSION_ATLEAST(2,6,0)
-    { "Mix_HasMusicDecoder",    PySDL_Mix_HasMusicDecoder,    METH_O       },
-    { "Mix_MasterVolume",       PySDL_Mix_MasterVolume,       METH_VARARGS },
-    { "Mix_ModMusicJumpToOrder", PySDL_Mix_ModMusicJumpToOrder, METH_O     },
-    { "Mix_SetTimidityCfg",     PySDL_Mix_SetTimidityCfg,     METH_O       },
-    { "Mix_GetTimidityCfg",     PySDL_Mix_GetTimidityCfg,     METH_NOARGS  },
+    { "Mix_HasMusicDecoder",    PySDL_Mix_HasMusicDecoder,    METH_O,
+      "Mix_HasMusicDecoder($module, name, /)\n--\n\n"
+      "Return True if the music decoder name (e.g. 'OGG') is available.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "Mix_MasterVolume",       PySDL_Mix_MasterVolume,       METH_VARARGS,
+      "Mix_MasterVolume($module, volume=-1, /)\n--\n\n"
+      "Set the master volume for all channels and return the previous one.\n"
+      "\n"
+      "volume runs from 0 to SDL2.MIX_MAX_VOLUME; -1 only queries. It does\n"
+      "not affect music.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "Mix_ModMusicJumpToOrder", PySDL_Mix_ModMusicJumpToOrder, METH_O,
+      "Mix_ModMusicJumpToOrder($module, order, /)\n--\n\n"
+      "Jump to pattern order in the playing MOD music.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "Mix_SetTimidityCfg",     PySDL_Mix_SetTimidityCfg,     METH_O,
+      "Mix_SetTimidityCfg($module, path, /)\n--\n\n"
+      "Set the Timidity configuration file used to play MIDI.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
+    { "Mix_GetTimidityCfg",     PySDL_Mix_GetTimidityCfg,     METH_NOARGS,
+      "Mix_GetTimidityCfg($module, /)\n--\n\n"
+      "Return the Timidity configuration file path, or None if not set.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.6.0." },
 #endif
 #if SDL_MIXER_VERSION_ATLEAST(2,8,0)
-    { "Mix_PauseAudio",         PySDL_Mix_PauseAudio,         METH_O       },
+    { "Mix_PauseAudio",         PySDL_Mix_PauseAudio,         METH_O,
+      "Mix_PauseAudio($module, pause_on, /)\n--\n\n"
+      "Pause all mixing if pause_on is true, or resume it if false.\n"
+      "\n"
+      "Requires SDL_mixer >= 2.8.0." },
 #endif
     { NULL }
 };

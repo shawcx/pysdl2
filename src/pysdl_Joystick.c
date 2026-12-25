@@ -55,56 +55,186 @@ static PyObject * PySDL_Joystick_Path              (PySDL_Joystick*, PyObject*);
 static PyObject * PySDL_Joystick_Close             (PySDL_Joystick*, PyObject*);
 
 static PyMethodDef PySDL_Joystick_methods[] = {
-    { "Name",              (PyCFunction)PySDL_Joystick_Name,              METH_NOARGS },
-    { "GetGUID",           (PyCFunction)PySDL_Joystick_GetGUID,           METH_NOARGS },
-    { "InstanceID",        (PyCFunction)PySDL_Joystick_InstanceID,        METH_NOARGS },
-    { "Attached",          (PyCFunction)PySDL_Joystick_Attached,          METH_NOARGS },
-    { "NumAxes",           (PyCFunction)PySDL_Joystick_NumAxes,           METH_NOARGS },
-    { "NumButtons",        (PyCFunction)PySDL_Joystick_NumButtons,        METH_NOARGS },
-    { "NumHats",           (PyCFunction)PySDL_Joystick_NumHats,           METH_NOARGS },
-    { "NumBalls",          (PyCFunction)PySDL_Joystick_NumBalls,          METH_NOARGS },
-    { "GetAxis",           (PyCFunction)PySDL_Joystick_GetAxis,           METH_O      },
-    { "GetButton",         (PyCFunction)PySDL_Joystick_GetButton,         METH_O      },
-    { "GetHat",            (PyCFunction)PySDL_Joystick_GetHat,            METH_O      },
-    { "GetBall",           (PyCFunction)PySDL_Joystick_GetBall,           METH_O      },
-    { "Rumble",            (PyCFunction)PySDL_Joystick_Rumble,            METH_VARARGS },
+    { "Name",              (PyCFunction)PySDL_Joystick_Name,              METH_NOARGS,
+      "Name($self, /)\n--\n\n"
+      "Return the joystick's name, or '' if it has none." },
+    { "GetGUID",           (PyCFunction)PySDL_Joystick_GetGUID,           METH_NOARGS,
+      "GetGUID($self, /)\n--\n\n"
+      "Return the joystick's GUID as a 32-digit hex string." },
+    { "InstanceID",        (PyCFunction)PySDL_Joystick_InstanceID,        METH_NOARGS,
+      "InstanceID($self, /)\n--\n\n"
+      "Return the joystick's instance id, the `which` field of its events." },
+    { "Attached",          (PyCFunction)PySDL_Joystick_Attached,          METH_NOARGS,
+      "Attached($self, /)\n--\n\n"
+      "Return True if the joystick is still connected.\n"
+      "\n"
+      "False, not an exception, once it is closed." },
+    { "NumAxes",           (PyCFunction)PySDL_Joystick_NumAxes,           METH_NOARGS,
+      "NumAxes($self, /)\n--\n\n"
+      "Return the number of axes." },
+    { "NumButtons",        (PyCFunction)PySDL_Joystick_NumButtons,        METH_NOARGS,
+      "NumButtons($self, /)\n--\n\n"
+      "Return the number of buttons." },
+    { "NumHats",           (PyCFunction)PySDL_Joystick_NumHats,           METH_NOARGS,
+      "NumHats($self, /)\n--\n\n"
+      "Return the number of POV hats." },
+    { "NumBalls",          (PyCFunction)PySDL_Joystick_NumBalls,          METH_NOARGS,
+      "NumBalls($self, /)\n--\n\n"
+      "Return the number of trackballs." },
+    { "GetAxis",           (PyCFunction)PySDL_Joystick_GetAxis,           METH_O,
+      "GetAxis($self, axis, /)\n--\n\n"
+      "Return the current position of an axis, -32768 to 32767." },
+    { "GetButton",         (PyCFunction)PySDL_Joystick_GetButton,         METH_O,
+      "GetButton($self, button, /)\n--\n\n"
+      "Return True if the button is pressed." },
+    { "GetHat",            (PyCFunction)PySDL_Joystick_GetHat,            METH_O,
+      "GetHat($self, hat, /)\n--\n\n"
+      "Return a hat's position as an SDL2.HAT_* value." },
+    { "GetBall",           (PyCFunction)PySDL_Joystick_GetBall,           METH_O,
+      "GetBall($self, ball, /)\n--\n\n"
+      "Return a trackball's motion since the last call as (dx, dy)." },
+    { "Rumble",            (PyCFunction)PySDL_Joystick_Rumble,            METH_VARARGS,
+      "Rumble($self, low_frequency, high_frequency, duration_ms, /)\n--\n\n"
+      "Start a rumble effect; return True if the joystick took it.\n"
+      "\n"
+      "Intensities are 0 to 65535. Each call replaces the running effect;\n"
+      "intensities of 0 stop it. Returns False, not an exception, when the\n"
+      "joystick can't rumble." },
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "RumbleTriggers",    (PyCFunction)PySDL_Joystick_RumbleTriggers,    METH_VARARGS },
-    { "SetLED",            (PyCFunction)PySDL_Joystick_SetLED,            METH_VARARGS },
-    { "HasLED",            (PyCFunction)PySDL_Joystick_HasLED,            METH_NOARGS },
+    { "RumbleTriggers",    (PyCFunction)PySDL_Joystick_RumbleTriggers,    METH_VARARGS,
+      "RumbleTriggers($self, left_rumble, right_rumble, duration_ms, /)\n--\n\n"
+      "Start a trigger rumble effect; return True if the joystick took it.\n"
+      "\n"
+      "Intensities are 0 to 65535. Each call replaces the running effect;\n"
+      "intensities of 0 stop it. Returns False, not an exception, when the\n"
+      "triggers can't rumble.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "SetLED",            (PyCFunction)PySDL_Joystick_SetLED,            METH_VARARGS,
+      "SetLED($self, red, green, blue, /)\n--\n\n"
+      "Set the LED colour (each component 0 to 255); return True on success.\n"
+      "\n"
+      "Returns False, not an exception, when there is no settable LED.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "HasLED",            (PyCFunction)PySDL_Joystick_HasLED,            METH_NOARGS,
+      "HasLED($self, /)\n--\n\n"
+      "Return True if the joystick has an LED SetLED() can change.\n"
+      "\n"
+      "False, not an exception, once it is closed.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
-    { "CurrentPowerLevel", (PyCFunction)PySDL_Joystick_CurrentPowerLevel, METH_NOARGS },
+    { "CurrentPowerLevel", (PyCFunction)PySDL_Joystick_CurrentPowerLevel, METH_NOARGS,
+      "CurrentPowerLevel($self, /)\n--\n\n"
+      "Return the battery level as an SDL2.JOYSTICK_POWER_* value." },
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "SetVirtualAxis",    (PyCFunction)PySDL_Joystick_SetVirtualAxis,    METH_VARARGS },
-    { "SetVirtualButton",  (PyCFunction)PySDL_Joystick_SetVirtualButton,  METH_VARARGS },
-    { "SetVirtualHat",     (PyCFunction)PySDL_Joystick_SetVirtualHat,     METH_VARARGS },
+    { "SetVirtualAxis",    (PyCFunction)PySDL_Joystick_SetVirtualAxis,    METH_VARARGS,
+      "SetVirtualAxis($self, axis, value, /)\n--\n\n"
+      "Set an axis of a virtual joystick to value, -32768 to 32767.\n"
+      "\n"
+      "The change shows up at the next joystick update (event pump or\n"
+      "JoystickUpdate()).\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "SetVirtualButton",  (PyCFunction)PySDL_Joystick_SetVirtualButton,  METH_VARARGS,
+      "SetVirtualButton($self, button, value, /)\n--\n\n"
+      "Press (1) or release (0) a button of a virtual joystick.\n"
+      "\n"
+      "The change shows up at the next joystick update (event pump or\n"
+      "JoystickUpdate()).\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "SetVirtualHat",     (PyCFunction)PySDL_Joystick_SetVirtualHat,     METH_VARARGS,
+      "SetVirtualHat($self, hat, value, /)\n--\n\n"
+      "Set a hat of a virtual joystick to an SDL2.HAT_* value.\n"
+      "\n"
+      "The change shows up at the next joystick update (event pump or\n"
+      "JoystickUpdate()).\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
-    { "GetVendor",         (PyCFunction)PySDL_Joystick_GetVendor,         METH_NOARGS },
-    { "GetProduct",        (PyCFunction)PySDL_Joystick_GetProduct,        METH_NOARGS },
-    { "GetProductVersion", (PyCFunction)PySDL_Joystick_GetProductVersion, METH_NOARGS },
-    { "GetType",           (PyCFunction)PySDL_Joystick_GetType,           METH_NOARGS },
-    { "GetAxisInitialState", (PyCFunction)PySDL_Joystick_GetAxisInitialState, METH_O },
+    { "GetVendor",         (PyCFunction)PySDL_Joystick_GetVendor,         METH_NOARGS,
+      "GetVendor($self, /)\n--\n\n"
+      "Return the USB vendor id, or 0 if unknown." },
+    { "GetProduct",        (PyCFunction)PySDL_Joystick_GetProduct,        METH_NOARGS,
+      "GetProduct($self, /)\n--\n\n"
+      "Return the USB product id, or 0 if unknown." },
+    { "GetProductVersion", (PyCFunction)PySDL_Joystick_GetProductVersion, METH_NOARGS,
+      "GetProductVersion($self, /)\n--\n\n"
+      "Return the product version, or 0 if unknown." },
+    { "GetType",           (PyCFunction)PySDL_Joystick_GetType,           METH_NOARGS,
+      "GetType($self, /)\n--\n\n"
+      "Return the joystick type as an SDL2.JOYSTICK_TYPE_* value." },
+    { "GetAxisInitialState", (PyCFunction)PySDL_Joystick_GetAxisInitialState, METH_O,
+      "GetAxisInitialState($self, axis, /)\n--\n\n"
+      "Return an axis's position when the joystick was opened, or None if\n"
+      "SDL has no initial state for it." },
 #if SDL_VERSION_ATLEAST(2,0,9)
-    { "GetPlayerIndex",    (PyCFunction)PySDL_Joystick_GetPlayerIndex,    METH_NOARGS },
+    { "GetPlayerIndex",    (PyCFunction)PySDL_Joystick_GetPlayerIndex,    METH_NOARGS,
+      "GetPlayerIndex($self, /)\n--\n\n"
+      "Return the player index, or -1 if none is set.\n"
+      "\n"
+      "Requires SDL >= 2.0.9." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "SetPlayerIndex",    (PyCFunction)PySDL_Joystick_SetPlayerIndex,    METH_O      },
+    { "SetPlayerIndex",    (PyCFunction)PySDL_Joystick_SetPlayerIndex,    METH_O,
+      "SetPlayerIndex($self, player_index, /)\n--\n\n"
+      "Set the player index; -1 clears it.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "GetSerial",         (PyCFunction)PySDL_Joystick_GetSerial,         METH_NOARGS },
+    { "GetSerial",         (PyCFunction)PySDL_Joystick_GetSerial,         METH_NOARGS,
+      "GetSerial($self, /)\n--\n\n"
+      "Return the serial number, or None if unavailable.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,16)
-    { "SendEffect",        (PyCFunction)PySDL_Joystick_SendEffect,        METH_O      },
+    { "SendEffect",        (PyCFunction)PySDL_Joystick_SendEffect,        METH_O,
+      "SendEffect($self, data, /)\n--\n\n"
+      "Send a device-specific effect packet; return True on success.\n"
+      "\n"
+      "data is any bytes-like object. Returns False, not an exception, when\n"
+      "the joystick doesn't take effects.\n"
+      "\n"
+      "Requires SDL >= 2.0.16." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,18)
-    { "HasRumble",         (PyCFunction)PySDL_Joystick_HasRumble,         METH_NOARGS },
-    { "HasRumbleTriggers", (PyCFunction)PySDL_Joystick_HasRumbleTriggers, METH_NOARGS },
+    { "HasRumble",         (PyCFunction)PySDL_Joystick_HasRumble,         METH_NOARGS,
+      "HasRumble($self, /)\n--\n\n"
+      "Return True if the joystick supports Rumble().\n"
+      "\n"
+      "False, not an exception, once it is closed.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "HasRumbleTriggers", (PyCFunction)PySDL_Joystick_HasRumbleTriggers, METH_NOARGS,
+      "HasRumbleTriggers($self, /)\n--\n\n"
+      "Return True if the joystick supports RumbleTriggers().\n"
+      "\n"
+      "False, not an exception, once it is closed.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "GetFirmwareVersion", (PyCFunction)PySDL_Joystick_GetFirmwareVersion, METH_NOARGS },
-    { "Path",              (PyCFunction)PySDL_Joystick_Path,              METH_NOARGS },
+    { "GetFirmwareVersion", (PyCFunction)PySDL_Joystick_GetFirmwareVersion, METH_NOARGS,
+      "GetFirmwareVersion($self, /)\n--\n\n"
+      "Return the firmware version, or 0 if unknown.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "Path",              (PyCFunction)PySDL_Joystick_Path,              METH_NOARGS,
+      "Path($self, /)\n--\n\n"
+      "Return the device's OS-specific path, or None if unavailable.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
-    { "Close",            (PyCFunction)PySDL_Joystick_Close,             METH_NOARGS },
+    { "Close",            (PyCFunction)PySDL_Joystick_Close,             METH_NOARGS,
+      "Close($self, /)\n--\n\n"
+      "Close the joystick. Safe to call more than once.\n"
+      "\n"
+      "Other methods then raise SDL2.error, except Attached() and the Has*()\n"
+      "queries, which return False." },
     { NULL }
 };
 
@@ -114,7 +244,14 @@ PyTypeObject PySDL_Joystick_Type = {
     .tp_basicsize = sizeof(PySDL_Joystick),
     .tp_dealloc   = (destructor)PySDL_Joystick_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Joystick(device_index)",
+    .tp_doc       = "Joystick(device_index, /)\n--\n\n"
+                    "Open the joystick at device_index, 0 to NumJoysticks() - 1.\n"
+                    "\n"
+                    "An owned handle: Close() or dropping the object closes it. SDL\n"
+                    "counts opens, so several Joystick objects for one device (see\n"
+                    "JoystickFromInstanceID()) are independent. Once closed, methods\n"
+                    "raise SDL2.error, except Attached() and the Has*() queries, which\n"
+                    "return False.",
     .tp_methods   = PySDL_Joystick_methods,
     .tp_init      = (initproc)PySDL_Joystick_Type_init,
     .tp_new       = PyType_GenericNew
@@ -885,42 +1022,178 @@ static PyObject * PySDL_JoystickIsVirtual(PyObject *self, PyObject *arg) {
 #endif
 
 PyMethodDef pysdl_joystick_methods[] = {
-    { "NumJoysticks",           PySDL_NumJoysticks,           METH_NOARGS  },
-    { "JoystickNameForIndex",   PySDL_JoystickNameForIndex,   METH_O       },
-    { "JoystickUpdate",         PySDL_JoystickUpdate,         METH_NOARGS  },
-    { "JoystickEventState",     PySDL_JoystickEventState,     METH_VARARGS },
-    { "JoystickGetDeviceGUID",           PySDL_JoystickGetDeviceGUID,           METH_O },
-    { "JoystickGetDeviceInstanceID",     PySDL_JoystickGetDeviceInstanceID,     METH_O },
-    { "JoystickGetDeviceVendor",         PySDL_JoystickGetDeviceVendor,         METH_O },
-    { "JoystickGetDeviceProduct",        PySDL_JoystickGetDeviceProduct,        METH_O },
-    { "JoystickGetDeviceProductVersion", PySDL_JoystickGetDeviceProductVersion, METH_O },
-    { "JoystickGetDeviceType",           PySDL_JoystickGetDeviceType,           METH_O },
-    { "JoystickFromInstanceID",          PySDL_JoystickFromInstanceID,          METH_O },
-    { "JoystickGetGUIDFromString",       PySDL_JoystickGetGUIDFromString,       METH_O },
-    { "JoystickGetGUIDString",           PySDL_JoystickGetGUIDString,           METH_O },
+    { "NumJoysticks",           PySDL_NumJoysticks,           METH_NOARGS,
+      "NumJoysticks($module, /)\n--\n\n"
+      "Return the number of joysticks attached." },
+    { "JoystickNameForIndex",   PySDL_JoystickNameForIndex,   METH_O,
+      "JoystickNameForIndex($module, device_index, /)\n--\n\n"
+      "Return the name of the joystick at device_index without opening it.\n"
+      "\n"
+      "'' if it has no name or the index is invalid." },
+    { "JoystickUpdate",         PySDL_JoystickUpdate,         METH_NOARGS,
+      "JoystickUpdate($module, /)\n--\n\n"
+      "Update the state of every open joystick.\n"
+      "\n"
+      "The event loop does this already unless joystick events are off\n"
+      "(see JoystickEventState())." },
+    { "JoystickEventState",     PySDL_JoystickEventState,     METH_VARARGS,
+      "JoystickEventState($module, state=SDL2.QUERY, /)\n--\n\n"
+      "Turn joystick events on or off, or query them; return the state.\n"
+      "\n"
+      "state is SDL2.ENABLE, SDL2.DISABLE or SDL2.QUERY. Returns SDL2.ENABLE\n"
+      "or SDL2.DISABLE: the setting after the call." },
+    { "JoystickGetDeviceGUID",           PySDL_JoystickGetDeviceGUID,           METH_O,
+      "JoystickGetDeviceGUID($module, device_index, /)\n--\n\n"
+      "Return the GUID of the joystick at device_index as a 32-digit hex\n"
+      "string, without opening it.\n"
+      "\n"
+      "All zeros if the index is invalid." },
+    { "JoystickGetDeviceInstanceID",     PySDL_JoystickGetDeviceInstanceID,     METH_O,
+      "JoystickGetDeviceInstanceID($module, device_index, /)\n--\n\n"
+      "Return the instance id of the joystick at device_index, or -1 if the\n"
+      "index is invalid." },
+    { "JoystickGetDeviceVendor",         PySDL_JoystickGetDeviceVendor,         METH_O,
+      "JoystickGetDeviceVendor($module, device_index, /)\n--\n\n"
+      "Return the USB vendor id of the joystick at device_index, or 0 if\n"
+      "unknown." },
+    { "JoystickGetDeviceProduct",        PySDL_JoystickGetDeviceProduct,        METH_O,
+      "JoystickGetDeviceProduct($module, device_index, /)\n--\n\n"
+      "Return the USB product id of the joystick at device_index, or 0 if\n"
+      "unknown." },
+    { "JoystickGetDeviceProductVersion", PySDL_JoystickGetDeviceProductVersion, METH_O,
+      "JoystickGetDeviceProductVersion($module, device_index, /)\n--\n\n"
+      "Return the product version of the joystick at device_index, or 0 if\n"
+      "unknown." },
+    { "JoystickGetDeviceType",           PySDL_JoystickGetDeviceType,           METH_O,
+      "JoystickGetDeviceType($module, device_index, /)\n--\n\n"
+      "Return the type of the joystick at device_index as an\n"
+      "SDL2.JOYSTICK_TYPE_* value." },
+    { "JoystickFromInstanceID",          PySDL_JoystickFromInstanceID,          METH_O,
+      "JoystickFromInstanceID($module, instance_id, /)\n--\n\n"
+      "Return a new Joystick for an open joystick, or None if no open\n"
+      "joystick has that instance id.\n"
+      "\n"
+      "The device is opened again, so the result is an owned handle: closing\n"
+      "it or the original doesn't affect the other." },
+    { "JoystickGetGUIDFromString",       PySDL_JoystickGetGUIDFromString,       METH_O,
+      "JoystickGetGUIDFromString($module, guid, /)\n--\n\n"
+      "Return a GUID as its raw 16 bytes.\n"
+      "\n"
+      "guid is a 32-digit hex str (16 bytes pass through unchanged). A str of\n"
+      "another length raises ValueError." },
+    { "JoystickGetGUIDString",           PySDL_JoystickGetGUIDString,           METH_O,
+      "JoystickGetGUIDString($module, guid, /)\n--\n\n"
+      "Return a GUID as a 32-digit hex string.\n"
+      "\n"
+      "guid is the raw 16 bytes (a 32-digit hex str passes through)." },
 #if SDL_VERSION_ATLEAST(2,0,7)
-    { "LockJoysticks",          PySDL_LockJoysticks,          METH_NOARGS  },
-    { "UnlockJoysticks",        PySDL_UnlockJoysticks,        METH_NOARGS  },
+    { "LockJoysticks",          PySDL_LockJoysticks,          METH_NOARGS,
+      "LockJoysticks($module, /)\n--\n\n"
+      "Take SDL's joystick lock; release it with UnlockJoysticks().\n"
+      "\n"
+      "The GIL stays held. Don't hold the lock across a call that can run a\n"
+      "virtual-joystick callback on another thread: that callback needs the\n"
+      "GIL.\n"
+      "\n"
+      "Requires SDL >= 2.0.7." },
+    { "UnlockJoysticks",        PySDL_UnlockJoysticks,        METH_NOARGS,
+      "UnlockJoysticks($module, /)\n--\n\n"
+      "Release the lock LockJoysticks() took.\n"
+      "\n"
+      "Requires SDL >= 2.0.7." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,9)
-    { "JoystickGetDevicePlayerIndex",    PySDL_JoystickGetDevicePlayerIndex,    METH_O },
+    { "JoystickGetDevicePlayerIndex",    PySDL_JoystickGetDevicePlayerIndex,    METH_O,
+      "JoystickGetDevicePlayerIndex($module, device_index, /)\n--\n\n"
+      "Return the player index of the joystick at device_index, or -1.\n"
+      "\n"
+      "Requires SDL >= 2.0.9." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "JoystickFromPlayerIndex",         PySDL_JoystickFromPlayerIndex,         METH_O },
+    { "JoystickFromPlayerIndex",         PySDL_JoystickFromPlayerIndex,         METH_O,
+      "JoystickFromPlayerIndex($module, player_index, /)\n--\n\n"
+      "Return a new Joystick for the open joystick with that player index,\n"
+      "or None.\n"
+      "\n"
+      "The device is opened again, so the result is an owned handle: closing\n"
+      "it or the original doesn't affect the other.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,14)
-    { "JoystickAttachVirtual",  PySDL_JoystickAttachVirtual,  METH_VARARGS },
-    { "JoystickDetachVirtual",  PySDL_JoystickDetachVirtual,  METH_O       },
-    { "JoystickIsVirtual",      PySDL_JoystickIsVirtual,      METH_O       },
+    { "JoystickAttachVirtual",  PySDL_JoystickAttachVirtual,  METH_VARARGS,
+      "JoystickAttachVirtual($module, type, naxes, nbuttons, nhats, /)\n--\n\n"
+      "Attach a virtual joystick and return its device index.\n"
+      "\n"
+      "type is an SDL2.JOYSTICK_TYPE_* value. Open it with Joystick(index),\n"
+      "drive it with SetVirtualAxis() / SetVirtualButton() / SetVirtualHat(),\n"
+      "and remove it with JoystickDetachVirtual().\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "JoystickDetachVirtual",  PySDL_JoystickDetachVirtual,  METH_O,
+      "JoystickDetachVirtual($module, device_index, /)\n--\n\n"
+      "Detach the virtual joystick at device_index.\n"
+      "\n"
+      "Also drops the callbacks JoystickAttachVirtualEx() kept for it.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
+    { "JoystickIsVirtual",      PySDL_JoystickIsVirtual,      METH_O,
+      "JoystickIsVirtual($module, device_index, /)\n--\n\n"
+      "Return True if the joystick at device_index is virtual.\n"
+      "\n"
+      "Requires SDL >= 2.0.14." },
 #endif
 #if SDL_VERSION_ATLEAST(2,24,0)
-    { "JoystickAttachVirtualEx", (PyCFunction)PySDL_JoystickAttachVirtualEx, METH_VARARGS | METH_KEYWORDS },
-    { "JoystickPathForIndex",   PySDL_JoystickPathForIndex,   METH_O       },
-    { "GUIDFromString",         PySDL_GUIDFromString,         METH_O       },
-    { "GUIDToString",           PySDL_GUIDToString,           METH_O       },
+    { "JoystickAttachVirtualEx", (PyCFunction)PySDL_JoystickAttachVirtualEx, METH_VARARGS | METH_KEYWORDS,
+      "JoystickAttachVirtualEx($module, type=SDL2.JOYSTICK_TYPE_GAMECONTROLLER, "
+      "naxes=0, nbuttons=0, nhats=0, *, vendor_id=0, product_id=0, "
+      "button_mask=0, axis_mask=0, name=None, update=None, "
+      "set_player_index=None, rumble=None, rumble_triggers=None, "
+      "set_led=None, send_effect=None)\n--\n\n"
+      "Attach a virtual joystick and return its device index.\n"
+      "\n"
+      "type is an SDL2.JOYSTICK_TYPE_* value. button_mask / axis_mask set\n"
+      "bit (1 << n) for each SDL2.CONTROLLER_BUTTON_* /\n"
+      "SDL2.CONTROLLER_AXIS_* value n the device has. name None gives SDL's\n"
+      "default name.\n"
+      "\n"
+      "The callbacks are optional, and SDL sees only those given: without\n"
+      "rumble=, HasRumble() is False. They are called as update(),\n"
+      "set_player_index(player_index), rumble(low, high),\n"
+      "rumble_triggers(left, right), set_led(r, g, b) and send_effect(data)\n"
+      "with data as bytes, on whichever thread SDL calls them from (with the\n"
+      "GIL taken). Returning None or a true value reports success; a false\n"
+      "value or an exception (printed) reports failure. They are kept alive\n"
+      "until JoystickDetachVirtual().\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "JoystickPathForIndex",   PySDL_JoystickPathForIndex,   METH_O,
+      "JoystickPathForIndex($module, device_index, /)\n--\n\n"
+      "Return the OS-specific path of the joystick at device_index, or None.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "GUIDFromString",         PySDL_GUIDFromString,         METH_O,
+      "GUIDFromString($module, text, /)\n--\n\n"
+      "Return the raw 16 bytes of a GUID given as a hex str.\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
+    { "GUIDToString",           PySDL_GUIDToString,           METH_O,
+      "GUIDToString($module, guid, /)\n--\n\n"
+      "Return a GUID as a 32-digit hex string.\n"
+      "\n"
+      "guid is the raw 16 bytes (a 32-digit hex str passes through).\n"
+      "\n"
+      "Requires SDL >= 2.24.0." },
 #endif
 #if SDL_VERSION_ATLEAST(2,26,0)
-    { "GetJoystickGUIDInfo",    PySDL_GetJoystickGUIDInfo,    METH_O       },
+    { "GetJoystickGUIDInfo",    PySDL_GetJoystickGUIDInfo,    METH_O,
+      "GetJoystickGUIDInfo($module, guid, /)\n--\n\n"
+      "Return (vendor, product, version, crc16) decoded from a joystick GUID.\n"
+      "\n"
+      "guid is a 32-digit hex str or the raw 16 bytes. Fields the GUID\n"
+      "doesn't encode are 0.\n"
+      "\n"
+      "Requires SDL >= 2.26.0." },
 #endif
     { NULL }
 };

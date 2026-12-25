@@ -547,49 +547,208 @@ static PyObject * PySDL_Font_RenderGlyphLCD(PySDL_Font *self, PyObject *args) {
 #endif
 
 static PyMethodDef PySDL_Font_methods[] = {
-    { "Close",            (PyCFunction)PySDL_Font_Close,            METH_NOARGS  },
-    { "GetStyle",         (PyCFunction)PySDL_Font_GetStyle,         METH_NOARGS  },
-    { "SetStyle",         (PyCFunction)PySDL_Font_SetStyle,         METH_O       },
-    { "GetOutline",       (PyCFunction)PySDL_Font_GetOutline,       METH_NOARGS  },
-    { "SetOutline",       (PyCFunction)PySDL_Font_SetOutline,       METH_O       },
-    { "GetHinting",       (PyCFunction)PySDL_Font_GetHinting,       METH_NOARGS  },
-    { "SetHinting",       (PyCFunction)PySDL_Font_SetHinting,       METH_O       },
-    { "GetKerning",       (PyCFunction)PySDL_Font_GetKerning,       METH_NOARGS  },
-    { "SetKerning",       (PyCFunction)PySDL_Font_SetKerning,       METH_O       },
-    { "Height",           (PyCFunction)PySDL_Font_Height,           METH_NOARGS  },
-    { "Ascent",           (PyCFunction)PySDL_Font_Ascent,           METH_NOARGS  },
-    { "Descent",          (PyCFunction)PySDL_Font_Descent,          METH_NOARGS  },
-    { "LineSkip",         (PyCFunction)PySDL_Font_LineSkip,         METH_NOARGS  },
-    { "Faces",            (PyCFunction)PySDL_Font_Faces,            METH_NOARGS  },
-    { "FaceIsFixedWidth", (PyCFunction)PySDL_Font_FaceIsFixedWidth, METH_NOARGS  },
-    { "FaceFamilyName",   (PyCFunction)PySDL_Font_FaceFamilyName,   METH_NOARGS  },
-    { "FaceStyleName",    (PyCFunction)PySDL_Font_FaceStyleName,    METH_NOARGS  },
-    { "GlyphIsProvided",  (PyCFunction)PySDL_Font_GlyphIsProvided,  METH_O       },
-    { "GlyphMetrics",     (PyCFunction)PySDL_Font_GlyphMetrics,     METH_O       },
-    { "Size",             (PyCFunction)PySDL_Font_Size,             METH_O       },
-    { "RenderSolid",      (PyCFunction)PySDL_Font_RenderSolid,      METH_VARARGS | METH_KEYWORDS },
-    { "RenderShaded",     (PyCFunction)PySDL_Font_RenderShaded,     METH_VARARGS | METH_KEYWORDS },
-    { "RenderBlended",    (PyCFunction)PySDL_Font_RenderBlended,    METH_VARARGS | METH_KEYWORDS },
-    { "RenderGlyphSolid",   (PyCFunction)PySDL_Font_RenderGlyphSolid,   METH_VARARGS },
-    { "RenderGlyphShaded",  (PyCFunction)PySDL_Font_RenderGlyphShaded,  METH_VARARGS },
-    { "RenderGlyphBlended", (PyCFunction)PySDL_Font_RenderGlyphBlended, METH_VARARGS },
+    { "Close",            (PyCFunction)PySDL_Font_Close,            METH_NOARGS,
+      "Close($self, /)\n--\n\n"
+      "Close the font and release its pinned file bytes.\n"
+      "\n"
+      "Safe to call more than once; other methods then raise SDL2.error.\n"
+      "Dropping the object also closes it. A font left over from before\n"
+      "the final TTF_Quit() is released without being closed." },
+    { "GetStyle",         (PyCFunction)PySDL_Font_GetStyle,         METH_NOARGS,
+      "GetStyle($self, /)\n--\n\n"
+      "Return the style as a bitmask of SDL2.TTF_STYLE_* flags." },
+    { "SetStyle",         (PyCFunction)PySDL_Font_SetStyle,         METH_O,
+      "SetStyle($self, style, /)\n--\n\n"
+      "Set the style, SDL2.TTF_STYLE_* flags OR-ed together." },
+    { "GetOutline",       (PyCFunction)PySDL_Font_GetOutline,       METH_NOARGS,
+      "GetOutline($self, /)\n--\n\n"
+      "Return the outline thickness in pixels; 0 means no outline." },
+    { "SetOutline",       (PyCFunction)PySDL_Font_SetOutline,       METH_O,
+      "SetOutline($self, outline, /)\n--\n\n"
+      "Set the outline thickness in pixels; 0 turns the outline off." },
+    { "GetHinting",       (PyCFunction)PySDL_Font_GetHinting,       METH_NOARGS,
+      "GetHinting($self, /)\n--\n\n"
+      "Return the hinting mode, an SDL2.TTF_HINTING_* constant." },
+    { "SetHinting",       (PyCFunction)PySDL_Font_SetHinting,       METH_O,
+      "SetHinting($self, hinting, /)\n--\n\n"
+      "Set the hinting mode, an SDL2.TTF_HINTING_* constant." },
+    { "GetKerning",       (PyCFunction)PySDL_Font_GetKerning,       METH_NOARGS,
+      "GetKerning($self, /)\n--\n\n"
+      "Return True if kerning is enabled." },
+    { "SetKerning",       (PyCFunction)PySDL_Font_SetKerning,       METH_O,
+      "SetKerning($self, enabled, /)\n--\n\n"
+      "Turn kerning on or off; any truthy value turns it on." },
+    { "Height",           (PyCFunction)PySDL_Font_Height,           METH_NOARGS,
+      "Height($self, /)\n--\n\n"
+      "Return the maximum glyph height in pixels." },
+    { "Ascent",           (PyCFunction)PySDL_Font_Ascent,           METH_NOARGS,
+      "Ascent($self, /)\n--\n\n"
+      "Return the maximum height above the baseline, in pixels." },
+    { "Descent",          (PyCFunction)PySDL_Font_Descent,          METH_NOARGS,
+      "Descent($self, /)\n--\n\n"
+      "Return the maximum depth below the baseline (pixels, usually < 0)." },
+    { "LineSkip",         (PyCFunction)PySDL_Font_LineSkip,         METH_NOARGS,
+      "LineSkip($self, /)\n--\n\n"
+      "Return the recommended distance between lines, in pixels." },
+    { "Faces",            (PyCFunction)PySDL_Font_Faces,            METH_NOARGS,
+      "Faces($self, /)\n--\n\n"
+      "Return the number of faces in the font file." },
+    { "FaceIsFixedWidth", (PyCFunction)PySDL_Font_FaceIsFixedWidth, METH_NOARGS,
+      "FaceIsFixedWidth($self, /)\n--\n\n"
+      "Return True if the font's face is monospaced." },
+    { "FaceFamilyName",   (PyCFunction)PySDL_Font_FaceFamilyName,   METH_NOARGS,
+      "FaceFamilyName($self, /)\n--\n\n"
+      "Return the face's family name, or None if the font has none." },
+    { "FaceStyleName",    (PyCFunction)PySDL_Font_FaceStyleName,    METH_NOARGS,
+      "FaceStyleName($self, /)\n--\n\n"
+      "Return the face's style name (e.g. 'Bold'), or None if it has none." },
+    { "GlyphIsProvided",  (PyCFunction)PySDL_Font_GlyphIsProvided,  METH_O,
+      "GlyphIsProvided($self, ch, /)\n--\n\n"
+      "Return True if the font has a glyph for `ch`.\n"
+      "\n"
+      "ch is a one-character str or an int codepoint. Codepoints above\n"
+      "U+FFFF need SDL_ttf >= 2.0.18 (ValueError before)." },
+    { "GlyphMetrics",     (PyCFunction)PySDL_Font_GlyphMetrics,     METH_O,
+      "GlyphMetrics($self, ch, /)\n--\n\n"
+      "Return (minx, maxx, miny, maxy, advance) for a glyph, in pixels.\n"
+      "\n"
+      "ch is a one-character str or an int codepoint, as in\n"
+      "GlyphIsProvided()." },
+    { "Size",             (PyCFunction)PySDL_Font_Size,             METH_O,
+      "Size($self, text, /)\n--\n\n"
+      "Return (w, h), the size `text` would render at, without rendering.\n"
+      "\n"
+      "text is a str without NUL characters (ValueError otherwise)." },
+    { "RenderSolid",      (PyCFunction)PySDL_Font_RenderSolid,      METH_VARARGS | METH_KEYWORDS,
+      "RenderSolid($self, text, fg, wrap_length=None)\n--\n\n"
+      "Render `text` without antialiasing and return a new, owned Surface.\n"
+      "\n"
+      "The fastest mode. The surface is 8-bit palettised: index 0 is\n"
+      "transparent and 1 is `fg`, a colour (r, g, b[, a]). text is a str\n"
+      "without NUL characters (ValueError otherwise). wrap_length None\n"
+      "renders one line; an int >= 0 wraps lines at that many pixels\n"
+      "(0: only at newlines), which needs SDL_ttf >= 2.0.18 (ValueError\n"
+      "before)." },
+    { "RenderShaded",     (PyCFunction)PySDL_Font_RenderShaded,     METH_VARARGS | METH_KEYWORDS,
+      "RenderShaded($self, text, fg, bg, wrap_length=None)\n--\n\n"
+      "Render antialiased `text` on a solid background; return a new Surface.\n"
+      "\n"
+      "The surface is 8-bit palettised and owned by the caller. fg and bg\n"
+      "are colours (r, g, b[, a]). text and wrap_length as in RenderSolid()." },
+    { "RenderBlended",    (PyCFunction)PySDL_Font_RenderBlended,    METH_VARARGS | METH_KEYWORDS,
+      "RenderBlended($self, text, fg, wrap_length=None)\n--\n\n"
+      "Render antialiased `text` with alpha and return a new, owned Surface.\n"
+      "\n"
+      "The surface is 32-bit ARGB with per-pixel alpha, for blending onto\n"
+      "other images. fg is a colour (r, g, b[, a]). text and wrap_length\n"
+      "as in RenderSolid()." },
+    { "RenderGlyphSolid",   (PyCFunction)PySDL_Font_RenderGlyphSolid,   METH_VARARGS,
+      "RenderGlyphSolid($self, ch, fg, /)\n--\n\n"
+      "Render one glyph without antialiasing; return a new, owned Surface.\n"
+      "\n"
+      "ch is a one-character str or an int codepoint (see\n"
+      "GlyphIsProvided()); fg is a colour (r, g, b[, a]). The surface is\n"
+      "8-bit palettised, as in RenderSolid()." },
+    { "RenderGlyphShaded",  (PyCFunction)PySDL_Font_RenderGlyphShaded,  METH_VARARGS,
+      "RenderGlyphShaded($self, ch, fg, bg, /)\n--\n\n"
+      "Render one antialiased glyph on a background; return a new Surface.\n"
+      "\n"
+      "ch as in RenderGlyphSolid(); fg and bg are colours (r, g, b[, a]).\n"
+      "The surface is 8-bit palettised and owned by the caller." },
+    { "RenderGlyphBlended", (PyCFunction)PySDL_Font_RenderGlyphBlended, METH_VARARGS,
+      "RenderGlyphBlended($self, ch, fg, /)\n--\n\n"
+      "Render one antialiased glyph with alpha; return a new, owned Surface.\n"
+      "\n"
+      "ch as in RenderGlyphSolid(); fg is a colour (r, g, b[, a]). The\n"
+      "surface is 32-bit ARGB with per-pixel alpha." },
 #if SDL_TTF_VERSION_ATLEAST(2,0,14)
-    { "GetKerningSize",   (PyCFunction)PySDL_Font_GetKerningSize,   METH_VARARGS },
+    { "GetKerningSize",   (PyCFunction)PySDL_Font_GetKerningSize,   METH_VARARGS,
+      "GetKerningSize($self, previous_ch, ch, /)\n--\n\n"
+      "Return the kerning adjustment in pixels between two glyphs.\n"
+      "\n"
+      "Each is a one-character str or an int codepoint.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.14." },
 #endif
 #if SDL_TTF_VERSION_ATLEAST(2,0,18)
-    { "SetSize",          (PyCFunction)PySDL_Font_SetSize,          METH_O       },
-    { "SetSizeDPI",       (PyCFunction)PySDL_Font_SetSizeDPI,       METH_VARARGS },
-    { "GetSDF",           (PyCFunction)PySDL_Font_GetSDF,           METH_NOARGS  },
-    { "SetSDF",           (PyCFunction)PySDL_Font_SetSDF,           METH_O       },
-    { "Measure",          (PyCFunction)PySDL_Font_Measure,          METH_VARARGS },
+    { "SetSize",          (PyCFunction)PySDL_Font_SetSize,          METH_O,
+      "SetSize($self, ptsize, /)\n--\n\n"
+      "Change the font's size to `ptsize` points.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
+    { "SetSizeDPI",       (PyCFunction)PySDL_Font_SetSizeDPI,       METH_VARARGS,
+      "SetSizeDPI($self, ptsize, hdpi, vdpi, /)\n--\n\n"
+      "Change the font's size and its horizontal / vertical resolution.\n"
+      "\n"
+      "A resolution of 0 means FreeType's default, 72 dpi.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
+    { "GetSDF",           (PyCFunction)PySDL_Font_GetSDF,           METH_NOARGS,
+      "GetSDF($self, /)\n--\n\n"
+      "Return True if signed-distance-field rendering is on.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
+    { "SetSDF",           (PyCFunction)PySDL_Font_SetSDF,           METH_O,
+      "SetSDF($self, enabled, /)\n--\n\n"
+      "Turn signed-distance-field rendering on or off (any truthy value).\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
+    { "Measure",          (PyCFunction)PySDL_Font_Measure,          METH_VARARGS,
+      "Measure($self, text, width, /)\n--\n\n"
+      "Return (extent, count) for the part of `text` that fits in `width`.\n"
+      "\n"
+      "count is how many characters fit in `width` pixels and extent is\n"
+      "their width in pixels. Whether a character ending exactly at\n"
+      "`width` counts varies between SDL_ttf releases. text is a str\n"
+      "without NUL characters (ValueError otherwise).\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
 #endif
 #if SDL_TTF_VERSION_ATLEAST(2,20,0)
-    { "GetWrappedAlign",  (PyCFunction)PySDL_Font_GetWrappedAlign,  METH_NOARGS  },
-    { "SetWrappedAlign",  (PyCFunction)PySDL_Font_SetWrappedAlign,  METH_O       },
-    { "SetDirection",     (PyCFunction)PySDL_Font_SetDirection,     METH_O       },
-    { "SetScriptName",    (PyCFunction)PySDL_Font_SetScriptName,    METH_O       },
-    { "RenderLCD",        (PyCFunction)PySDL_Font_RenderLCD,        METH_VARARGS | METH_KEYWORDS },
-    { "RenderGlyphLCD",   (PyCFunction)PySDL_Font_RenderGlyphLCD,   METH_VARARGS },
+    { "GetWrappedAlign",  (PyCFunction)PySDL_Font_GetWrappedAlign,  METH_NOARGS,
+      "GetWrappedAlign($self, /)\n--\n\n"
+      "Return the wrapped-line alignment, an SDL2.TTF_WRAPPED_ALIGN_* value.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.20.0." },
+    { "SetWrappedAlign",  (PyCFunction)PySDL_Font_SetWrappedAlign,  METH_O,
+      "SetWrappedAlign($self, align, /)\n--\n\n"
+      "Set the wrapped-line alignment, an SDL2.TTF_WRAPPED_ALIGN_* value.\n"
+      "\n"
+      "It applies to the wrap_length forms of the Render* methods.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.20.0." },
+    { "SetDirection",     (PyCFunction)PySDL_Font_SetDirection,     METH_O,
+      "SetDirection($self, direction, /)\n--\n\n"
+      "Set the shaping direction, an SDL2.TTF_DIRECTION_* constant.\n"
+      "\n"
+      "Raises SDL2.error if SDL_ttf was built without HarfBuzz.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.20.0." },
+    { "SetScriptName",    (PyCFunction)PySDL_Font_SetScriptName,    METH_O,
+      "SetScriptName($self, script, /)\n--\n\n"
+      "Set the script used for shaping, a four-letter ISO 15924 code str.\n"
+      "\n"
+      "For example 'Latn' or 'Arab'. Raises SDL2.error if SDL_ttf was built\n"
+      "without HarfBuzz.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.20.0." },
+    { "RenderLCD",        (PyCFunction)PySDL_Font_RenderLCD,        METH_VARARGS | METH_KEYWORDS,
+      "RenderLCD($self, text, fg, bg, wrap_length=None)\n--\n\n"
+      "Render `text` with LCD subpixel antialiasing; return a new Surface.\n"
+      "\n"
+      "The text is drawn on a solid `bg` background; the surface is 32-bit\n"
+      "ARGB and owned by the caller. fg and bg are colours (r, g, b[, a]).\n"
+      "text and wrap_length as in RenderSolid().\n"
+      "\n"
+      "Requires SDL_ttf >= 2.20.0." },
+    { "RenderGlyphLCD",   (PyCFunction)PySDL_Font_RenderGlyphLCD,   METH_VARARGS,
+      "RenderGlyphLCD($self, ch, fg, bg, /)\n--\n\n"
+      "Render one glyph with LCD subpixel antialiasing; return a new Surface.\n"
+      "\n"
+      "ch as in RenderGlyphSolid(); fg and bg are colours (r, g, b[, a]).\n"
+      "The surface is 32-bit ARGB and owned by the caller.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.20.0." },
 #endif
     { NULL }
 };
@@ -600,7 +759,19 @@ PyTypeObject PySDL_Font_Type = {
     .tp_basicsize = sizeof(PySDL_Font),
     .tp_dealloc   = (destructor)PySDL_Font_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Font(src, ptsize=12, index=0, *, hdpi=0, vdpi=0): src is a path or the font file's bytes",
+    .tp_doc       = "Font(src, ptsize=12, index=0, *, hdpi=0, vdpi=0)\n--\n\n"
+                    "Open a TrueType / OpenType font at `ptsize` points (SDL_ttf).\n"
+                    "\n"
+                    "src is a path (str or os.PathLike) or the font file's bytes (any\n"
+                    "bytes-like object); SDL_ttf reads the bytes lazily, so they stay\n"
+                    "pinned until the font is closed. index picks a face in a font\n"
+                    "collection. hdpi / vdpi set the resolution (0: FreeType's default,\n"
+                    "72 dpi); nonzero values need SDL_ttf >= 2.0.18 (ValueError before).\n"
+                    "Call TTF_Init() first; without it this raises SDL2.error.\n"
+                    "\n"
+                    "The font is closed by Close() or when the object is dropped. After\n"
+                    "the final TTF_Quit() it raises SDL2.error on use and is released\n"
+                    "without being closed.",
     .tp_methods   = PySDL_Font_methods,
     .tp_init      = (initproc)PySDL_Font_Type_init,
     .tp_new       = PyType_GenericNew
@@ -656,13 +827,38 @@ static PyObject * PySDL_TTF_GetHarfBuzzVersion(PyObject *self, PyObject *ign) {
 #endif
 
 PyMethodDef pysdl_ttf_methods[] = {
-    { "TTF_Init",               PySDL_TTF_Init,               METH_NOARGS },
-    { "TTF_Quit",               PySDL_TTF_Quit,               METH_NOARGS },
-    { "TTF_WasInit",            PySDL_TTF_WasInit,            METH_NOARGS },
-    { "TTF_Linked_Version",     PySDL_TTF_Linked_Version,     METH_NOARGS },
+    { "TTF_Init",               PySDL_TTF_Init,               METH_NOARGS,
+      "TTF_Init($module, /)\n--\n\n"
+      "Initialise SDL_ttf; needed before opening a Font.\n"
+      "\n"
+      "Calls are counted: each needs a matching TTF_Quit()." },
+    { "TTF_Quit",               PySDL_TTF_Quit,               METH_NOARGS,
+      "TTF_Quit($module, /)\n--\n\n"
+      "Undo one TTF_Init(); the last one shuts SDL_ttf down.\n"
+      "\n"
+      "After that every open Font raises SDL2.error on use and is released\n"
+      "without being closed. Does nothing if SDL_ttf is not initialised." },
+    { "TTF_WasInit",            PySDL_TTF_WasInit,            METH_NOARGS,
+      "TTF_WasInit($module, /)\n--\n\n"
+      "Return how many TTF_Init() calls are not yet matched by TTF_Quit()." },
+    { "TTF_Linked_Version",     PySDL_TTF_Linked_Version,     METH_NOARGS,
+      "TTF_Linked_Version($module, /)\n--\n\n"
+      "Return the SDL_ttf version in use at run time as (major, minor, patch)." },
 #if SDL_TTF_VERSION_ATLEAST(2,0,18)
-    { "TTF_GetFreeTypeVersion", PySDL_TTF_GetFreeTypeVersion, METH_NOARGS },
-    { "TTF_GetHarfBuzzVersion", PySDL_TTF_GetHarfBuzzVersion, METH_NOARGS },
+    { "TTF_GetFreeTypeVersion", PySDL_TTF_GetFreeTypeVersion, METH_NOARGS,
+      "TTF_GetFreeTypeVersion($module, /)\n--\n\n"
+      "Return the FreeType version SDL_ttf uses as (major, minor, patch).\n"
+      "\n"
+      "Call TTF_Init() first.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
+    { "TTF_GetHarfBuzzVersion", PySDL_TTF_GetHarfBuzzVersion, METH_NOARGS,
+      "TTF_GetHarfBuzzVersion($module, /)\n--\n\n"
+      "Return the HarfBuzz version SDL_ttf uses as (major, minor, patch).\n"
+      "\n"
+      "(0, 0, 0) when SDL_ttf was built without HarfBuzz.\n"
+      "\n"
+      "Requires SDL_ttf >= 2.0.18." },
 #endif
     { NULL }
 };

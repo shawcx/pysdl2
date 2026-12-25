@@ -1,6 +1,17 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+* Every function, type, method and attribute has a docstring, with a text
+  signature that ``help()`` and ``inspect.signature()`` read: argument names,
+  defaults, positional-only and keyword-only markers, and the SDL release a
+  version-dependent function needs. The module has a docstring, and
+  ``SDL2.error`` too.
+* ``tools/check_docstrings.py`` (run in CI) checks each signature against the
+  C argument parsing; ``tests/test_docs.py`` checks the built module.
+
 0.3.0 (2026-09-27)
 ------------------
 

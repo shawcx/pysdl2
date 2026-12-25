@@ -10,11 +10,30 @@ static PyObject * PySDL_PixelFormat_GetRGBA    (PySDL_PixelFormat*, PyObject*);
 static PyObject * PySDL_PixelFormat_SetPalette (PySDL_PixelFormat*, PyObject*);
 
 static PyMethodDef PySDL_PixelFormat_methods[] = {
-    { "MapRGB",     (PyCFunction)PySDL_PixelFormat_MapRGB,     METH_O },
-    { "MapRGBA",    (PyCFunction)PySDL_PixelFormat_MapRGBA,    METH_O },
-    { "GetRGB",     (PyCFunction)PySDL_PixelFormat_GetRGB,     METH_O },
-    { "GetRGBA",    (PyCFunction)PySDL_PixelFormat_GetRGBA,    METH_O },
-    { "SetPalette", (PyCFunction)PySDL_PixelFormat_SetPalette, METH_O },
+    { "MapRGB",     (PyCFunction)PySDL_PixelFormat_MapRGB,     METH_O,
+      "MapRGB($self, color, /)\n--\n\n"
+      "Return the pixel value of an opaque colour in this format.\n"
+      "\n"
+      "color is (r, g, b[, a]); any alpha is ignored." },
+    { "MapRGBA",    (PyCFunction)PySDL_PixelFormat_MapRGBA,    METH_O,
+      "MapRGBA($self, color, /)\n--\n\n"
+      "Return the pixel value of a colour in this format.\n"
+      "\n"
+      "color is (r, g, b[, a]); alpha defaults to 255." },
+    { "GetRGB",     (PyCFunction)PySDL_PixelFormat_GetRGB,     METH_O,
+      "GetRGB($self, pixel, /)\n--\n\n"
+      "Return the (r, g, b) components of a pixel value in this format." },
+    { "GetRGBA",    (PyCFunction)PySDL_PixelFormat_GetRGBA,    METH_O,
+      "GetRGBA($self, pixel, /)\n--\n\n"
+      "Return the (r, g, b, a) components of a pixel value in this format.\n"
+      "\n"
+      "a is 255 for a format without alpha." },
+    { "SetPalette", (PyCFunction)PySDL_PixelFormat_SetPalette, METH_O,
+      "SetPalette($self, palette, /)\n--\n\n"
+      "Use an SDL2.Palette for this indexed format.\n"
+      "\n"
+      "SDL counts its own reference to the palette, so the Palette object\n"
+      "may be dropped afterwards. Raises TypeError for anything else." },
     { NULL }
 };
 
@@ -54,13 +73,13 @@ static PyObject * PySDL_PixelFormat_getter(PyObject *self, void *param) {
 }
 
 static PyGetSetDef PySDL_PixelFormat_getset[] = {
-    { "format", PySDL_PixelFormat_getter, NULL, "pixel-format enum", (void*)PF_FORMAT },
-    { "bpp",    PySDL_PixelFormat_getter, NULL, "bits per pixel",    (void*)PF_BPP    },
-    { "bytes",  PySDL_PixelFormat_getter, NULL, "bytes per pixel",   (void*)PF_BYTES  },
-    { "Rmask",  PySDL_PixelFormat_getter, NULL, "", (void*)PF_RMASK },
-    { "Gmask",  PySDL_PixelFormat_getter, NULL, "", (void*)PF_GMASK },
-    { "Bmask",  PySDL_PixelFormat_getter, NULL, "", (void*)PF_BMASK },
-    { "Amask",  PySDL_PixelFormat_getter, NULL, "", (void*)PF_AMASK },
+    { "format", PySDL_PixelFormat_getter, NULL, "The pixel-format enum (SDL2.PIXELFORMAT_*).", (void*)PF_FORMAT },
+    { "bpp",    PySDL_PixelFormat_getter, NULL, "Bits per pixel.",    (void*)PF_BPP    },
+    { "bytes",  PySDL_PixelFormat_getter, NULL, "Bytes per pixel.",   (void*)PF_BYTES  },
+    { "Rmask",  PySDL_PixelFormat_getter, NULL, "Bit mask of the red component (0 for an indexed format).", (void*)PF_RMASK },
+    { "Gmask",  PySDL_PixelFormat_getter, NULL, "Bit mask of the green component (0 for an indexed format).", (void*)PF_GMASK },
+    { "Bmask",  PySDL_PixelFormat_getter, NULL, "Bit mask of the blue component (0 for an indexed format).", (void*)PF_BMASK },
+    { "Amask",  PySDL_PixelFormat_getter, NULL, "Bit mask of the alpha component; 0 if the format has no alpha.", (void*)PF_AMASK },
     { NULL }
 };
 
@@ -70,7 +89,14 @@ PyTypeObject PySDL_PixelFormat_Type = {
     .tp_basicsize = sizeof(PySDL_PixelFormat),
     .tp_dealloc   = (destructor)PySDL_PixelFormat_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.PixelFormat(format_enum)",
+    .tp_doc       = "PixelFormat(format, /)\n--\n\n"
+                    "The layout of an SDL2.PIXELFORMAT_* format; maps colours to pixels.\n"
+                    "\n"
+                    "The SDL_PixelFormat (SDL_AllocFormat) is freed when the object is\n"
+                    "dropped. Surface.GetPixelFormat() also returns one: a standalone\n"
+                    "copy without the surface's palette. Format 0\n"
+                    "(SDL2.PIXELFORMAT_UNKNOWN) gives an empty object whose methods and\n"
+                    "attributes raise.",
     .tp_methods   = PySDL_PixelFormat_methods,
     .tp_getset    = PySDL_PixelFormat_getset,
     .tp_init      = (initproc)PySDL_PixelFormat_Type_init,

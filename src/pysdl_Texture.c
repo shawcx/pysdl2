@@ -28,28 +28,106 @@ static PyObject * PySDL_Texture_UpdateNV      (PySDL_Texture*, PyObject*, PyObje
 #endif
 
 static PyMethodDef PySDL_Texture_methods[] = {
-    { "Query",        (PyCFunction)PySDL_Texture_Query,        METH_NOARGS  },
-    { "Update",       (PyCFunction)PySDL_Texture_Update,       METH_VARARGS | METH_KEYWORDS },
-    { "UpdateYUV",    (PyCFunction)PySDL_Texture_UpdateYUV,    METH_VARARGS | METH_KEYWORDS },
-    { "Lock",         (PyCFunction)PySDL_Texture_Lock,         METH_VARARGS },
-    { "Unlock",       (PyCFunction)PySDL_Texture_Unlock,       METH_NOARGS  },
-    { "SetColorMod",  (PyCFunction)PySDL_Texture_SetColorMod,  METH_VARARGS },
-    { "GetColorMod",  (PyCFunction)PySDL_Texture_GetColorMod,  METH_NOARGS  },
-    { "SetAlphaMod",  (PyCFunction)PySDL_Texture_SetAlphaMod,  METH_O       },
-    { "GetAlphaMod",  (PyCFunction)PySDL_Texture_GetAlphaMod,  METH_NOARGS  },
-    { "SetBlendMode", (PyCFunction)PySDL_Texture_SetBlendMode, METH_O       },
-    { "GetBlendMode", (PyCFunction)PySDL_Texture_GetBlendMode, METH_NOARGS  },
+    { "Query",        (PyCFunction)PySDL_Texture_Query,        METH_NOARGS,
+      "Query($self, /)\n--\n\n"
+      "Return (format, access, w, h): the pixel format, SDL2.TEXTUREACCESS_*\n"
+      "access and size of the texture." },
+    { "Update",       (PyCFunction)PySDL_Texture_Update,       METH_VARARGS | METH_KEYWORDS,
+      "Update($self, pixels, rect=None, pitch=0)\n--\n\n"
+      "Replace the pixels of the texture, or of rect (x, y, w, h), with a\n"
+      "bytes-like object in the texture's pixel format.\n"
+      "\n"
+      "pitch is the length of a row in bytes; 0 or less means packed rows:\n"
+      "the width of rect (or of the texture) times the bytes per pixel.\n"
+      "pixels must hold h rows of pitch bytes (this is not checked)." },
+    { "UpdateYUV",    (PyCFunction)PySDL_Texture_UpdateYUV,    METH_VARARGS | METH_KEYWORDS,
+      "UpdateYUV($self, yplane, ypitch, uplane, upitch, vplane, vpitch, rect=None)\n--\n\n"
+      "Replace the pixels of a planar YV12 or IYUV texture, or of rect\n"
+      "(x, y, w, h), from separate Y, U and V planes.\n"
+      "\n"
+      "Each plane is a bytes-like object and each pitch its row length in\n"
+      "bytes. Raises ValueError if a plane is shorter than h rows (Y) or\n"
+      "(h + 1) // 2 rows (U and V) of its pitch." },
+    { "Lock",         (PyCFunction)PySDL_Texture_Lock,         METH_VARARGS,
+      "Lock($self, rect=None, /)\n--\n\n"
+      "Lock a TEXTUREACCESS_STREAMING texture, or rect (x, y, w, h) of it,\n"
+      "for writing. Return (pixels, pitch).\n"
+      "\n"
+      "pixels is a writable memoryview of pitch * h bytes over the locked\n"
+      "region and pitch the length of a row in bytes. The memory is\n"
+      "write-only (it need not hold the current contents) and is valid only\n"
+      "until Unlock(), which uploads the changes; don't touch the view\n"
+      "after that." },
+    { "Unlock",       (PyCFunction)PySDL_Texture_Unlock,       METH_NOARGS,
+      "Unlock($self, /)\n--\n\n"
+      "Unlock the texture and upload the changes made since Lock() or\n"
+      "LockToSurface().\n"
+      "\n"
+      "A Surface returned by LockToSurface() is emptied (0x0) here." },
+    { "SetColorMod",  (PyCFunction)PySDL_Texture_SetColorMod,  METH_VARARGS,
+      "SetColorMod($self, r, g, b, /)\n--\n\n"
+      "Set the colour multiplied into copies of the texture; each 0-255." },
+    { "GetColorMod",  (PyCFunction)PySDL_Texture_GetColorMod,  METH_NOARGS,
+      "GetColorMod($self, /)\n--\n\n"
+      "Return the colour modulation as (r, g, b)." },
+    { "SetAlphaMod",  (PyCFunction)PySDL_Texture_SetAlphaMod,  METH_O,
+      "SetAlphaMod($self, alpha, /)\n--\n\n"
+      "Set the alpha multiplied into copies of the texture, 0-255." },
+    { "GetAlphaMod",  (PyCFunction)PySDL_Texture_GetAlphaMod,  METH_NOARGS,
+      "GetAlphaMod($self, /)\n--\n\n"
+      "Return the alpha modulation, 0-255." },
+    { "SetBlendMode", (PyCFunction)PySDL_Texture_SetBlendMode, METH_O,
+      "SetBlendMode($self, mode, /)\n--\n\n"
+      "Set the blend mode (SDL2.BLENDMODE_*) used when copying the texture." },
+    { "GetBlendMode", (PyCFunction)PySDL_Texture_GetBlendMode, METH_NOARGS,
+      "GetBlendMode($self, /)\n--\n\n"
+      "Return the blend mode (SDL2.BLENDMODE_*)." },
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "SetScaleMode", (PyCFunction)PySDL_Texture_SetScaleMode, METH_O       },
-    { "GetScaleMode", (PyCFunction)PySDL_Texture_GetScaleMode, METH_NOARGS  },
+    { "SetScaleMode", (PyCFunction)PySDL_Texture_SetScaleMode, METH_O,
+      "SetScaleMode($self, mode, /)\n--\n\n"
+      "Set the filter (SDL2.SCALEMODE_*) used when the texture is scaled.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
+    { "GetScaleMode", (PyCFunction)PySDL_Texture_GetScaleMode, METH_NOARGS,
+      "GetScaleMode($self, /)\n--\n\n"
+      "Return the scale mode (SDL2.SCALEMODE_*).\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
-    { "GL_Bind",      (PyCFunction)PySDL_Texture_GL_Bind,      METH_NOARGS  },
-    { "GL_Unbind",    (PyCFunction)PySDL_Texture_GL_Unbind,    METH_NOARGS  },
+    { "GL_Bind",      (PyCFunction)PySDL_Texture_GL_Bind,      METH_NOARGS,
+      "GL_Bind($self, /)\n--\n\n"
+      "Bind the texture in the current OpenGL context. Return (texw, texh).\n"
+      "\n"
+      "texw and texh are the GL texture coordinates of the texture's far\n"
+      "corner, which are not always 1.0. Only for an OpenGL renderer." },
+    { "GL_Unbind",    (PyCFunction)PySDL_Texture_GL_Unbind,    METH_NOARGS,
+      "GL_Unbind($self, /)\n--\n\n"
+      "Unbind a texture bound with GL_Bind()." },
 #if SDL_VERSION_ATLEAST(2,0,12)
-    { "LockToSurface", (PyCFunction)PySDL_Texture_LockToSurface, METH_VARARGS },
+    { "LockToSurface", (PyCFunction)PySDL_Texture_LockToSurface, METH_VARARGS,
+      "LockToSurface($self, rect=None, /)\n--\n\n"
+      "Lock a TEXTUREACCESS_STREAMING texture, or rect (x, y, w, h) of it,\n"
+      "and return a Surface over the locked pixels.\n"
+      "\n"
+      "Draw into the Surface (it is write-only: it need not hold the current\n"
+      "contents), then call Unlock() to upload. The Surface belongs to the\n"
+      "texture: Unlock(), dropping the texture or destroying its Renderer\n"
+      "empties it (0x0). Raises if the texture is already locked to a\n"
+      "surface.\n"
+      "\n"
+      "Requires SDL >= 2.0.12." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,16)
-    { "UpdateNV",     (PyCFunction)PySDL_Texture_UpdateNV,     METH_VARARGS | METH_KEYWORDS },
+    { "UpdateNV",     (PyCFunction)PySDL_Texture_UpdateNV,     METH_VARARGS | METH_KEYWORDS,
+      "UpdateNV($self, yplane, ypitch, uvplane, uvpitch, rect=None)\n--\n\n"
+      "Replace the pixels of an NV12 or NV21 texture, or of rect\n"
+      "(x, y, w, h), from a Y plane and an interleaved UV plane.\n"
+      "\n"
+      "Each plane is a bytes-like object and each pitch its row length in\n"
+      "bytes. Raises ValueError if a plane is shorter than h rows (Y) or\n"
+      "(h + 1) // 2 rows (UV) of its pitch.\n"
+      "\n"
+      "Requires SDL >= 2.0.16." },
 #endif
     { NULL }
 };
@@ -60,7 +138,18 @@ PyTypeObject PySDL_Texture_Type = {
     .tp_basicsize = sizeof(PySDL_Texture),
     .tp_dealloc   = (destructor)PySDL_Texture_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Texture(renderer, format=PIXELFORMAT_RGBA8888, access=TEXTUREACCESS_STATIC, size=(0,0))",
+    .tp_doc       = "Texture(renderer, format=SDL2.PIXELFORMAT_RGBA8888, access=SDL2.TEXTUREACCESS_STATIC, size=(0, 0))\n--\n\n"
+                    "A texture of size (w, h) owned by a Renderer.\n"
+                    "\n"
+                    "access is SDL2.TEXTUREACCESS_STATIC (changed with Update()),\n"
+                    "TEXTUREACCESS_STREAMING (also Lock() and LockToSurface()) or\n"
+                    "TEXTUREACCESS_TARGET (for Renderer.SetRenderTarget()). size must be\n"
+                    "given: SDL rejects 0x0. Renderer.CreateTextureFromSurface() and\n"
+                    "Renderer.LoadTexture() also return textures.\n"
+                    "\n"
+                    "The texture is destroyed when the object is dropped. Destroying\n"
+                    "its Renderer frees it first; the object then stays but its methods\n"
+                    "raise.",
     .tp_methods   = PySDL_Texture_methods,
     .tp_init      = (initproc)PySDL_Texture_Type_init,
     .tp_new       = PyType_GenericNew

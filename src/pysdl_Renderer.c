@@ -65,65 +65,254 @@ static PyObject * PySDL_Renderer_RenderGetWindow        (PySDL_Renderer*, PyObje
 #endif
 
 static PyMethodDef PySDL_Renderer_methods[] = {
-    { "CreateTextureFromSurface", (PyCFunction)PySDL_Renderer_CreateTextureFromSurface, METH_O       },
-    { "LoadTexture",              (PyCFunction)PySDL_Renderer_LoadTexture,              METH_VARARGS | METH_KEYWORDS },
+    { "CreateTextureFromSurface", (PyCFunction)PySDL_Renderer_CreateTextureFromSurface, METH_O,
+      "CreateTextureFromSurface($self, surface, /)\n--\n\n"
+      "Return a new static Texture holding a copy of a Surface's pixels.\n"
+      "\n"
+      "Raises TypeError for anything but a Surface." },
+    { "LoadTexture",              (PyCFunction)PySDL_Renderer_LoadTexture,              METH_VARARGS | METH_KEYWORDS,
+      "LoadTexture($self, src, type=None)\n--\n\n"
+      "Load an image file into a new Texture (SDL_image).\n"
+      "\n"
+      "src is a path (str or os.PathLike) or the file's contents as a\n"
+      "bytes-like object. type names the format, such as \"TGA\", for a file\n"
+      "SDL_image can't identify from its contents. The GIL is released while\n"
+      "loading." },
 
-    { "Clear",                    (PyCFunction)PySDL_Renderer_Clear,                    METH_NOARGS  },
-    { "Present",                  (PyCFunction)PySDL_Renderer_Present,                  METH_NOARGS  },
-    { "RenderFlush",              (PyCFunction)PySDL_Renderer_Flush,                    METH_NOARGS  },
-    { "Copy",                     (PyCFunction)PySDL_Renderer_Copy,                     METH_VARARGS | METH_KEYWORDS },
-    { "CopyEx",                   (PyCFunction)PySDL_Renderer_CopyEx,                   METH_VARARGS | METH_KEYWORDS },
-    { "CopyF",                    (PyCFunction)PySDL_Renderer_CopyF,                    METH_VARARGS | METH_KEYWORDS },
-    { "CopyExF",                  (PyCFunction)PySDL_Renderer_CopyExF,                  METH_VARARGS | METH_KEYWORDS },
+    { "Clear",                    (PyCFunction)PySDL_Renderer_Clear,                    METH_NOARGS,
+      "Clear($self, /)\n--\n\n"
+      "Fill the whole target with the draw colour, ignoring the viewport and\n"
+      "clip rectangle." },
+    { "Present",                  (PyCFunction)PySDL_Renderer_Present,                  METH_NOARGS,
+      "Present($self, /)\n--\n\n"
+      "Show on the window everything drawn since the last Present()." },
+    { "RenderFlush",              (PyCFunction)PySDL_Renderer_Flush,                    METH_NOARGS,
+      "RenderFlush($self, /)\n--\n\n"
+      "Send queued drawing commands to the graphics API now.\n"
+      "\n"
+      "Only needed when mixing SDL rendering with direct graphics-API calls.\n"
+      "Does nothing when built against SDL older than 2.0.10." },
+    { "Copy",                     (PyCFunction)PySDL_Renderer_Copy,                     METH_VARARGS | METH_KEYWORDS,
+      "Copy($self, texture, src=None, dst=None)\n--\n\n"
+      "Draw a Texture, or src (x, y, w, h) of it, scaled into dst\n"
+      "(x, y, w, h) of the target.\n"
+      "\n"
+      "None for src means the whole texture, for dst the whole target. The\n"
+      "rects are integers; CopyF() takes a float dst." },
+    { "CopyEx",                   (PyCFunction)PySDL_Renderer_CopyEx,                   METH_VARARGS | METH_KEYWORDS,
+      "CopyEx($self, texture, src=None, dst=None, angle=0.0, center=None, flip=SDL2.FLIP_NONE)\n--\n\n"
+      "As Copy(), rotated and flipped.\n"
+      "\n"
+      "angle is in degrees, clockwise, about center: an (x, y) point\n"
+      "relative to dst, or None for the middle of dst. flip is\n"
+      "SDL2.FLIP_NONE, SDL2.FLIP_HORIZONTAL, SDL2.FLIP_VERTICAL or both of\n"
+      "the last two or-ed together." },
+    { "CopyF",                    (PyCFunction)PySDL_Renderer_CopyF,                    METH_VARARGS | METH_KEYWORDS,
+      "CopyF($self, texture, src=None, dst=None)\n--\n\n"
+      "As Copy(), with a float dst (x, y, w, h) for sub-pixel placement.\n"
+      "\n"
+      "src stays an integer rect." },
+    { "CopyExF",                  (PyCFunction)PySDL_Renderer_CopyExF,                  METH_VARARGS | METH_KEYWORDS,
+      "CopyExF($self, texture, src=None, dst=None, angle=0.0, center=None, flip=SDL2.FLIP_NONE)\n--\n\n"
+      "As CopyEx(), with a float dst (x, y, w, h) and a float center (x, y).\n"
+      "\n"
+      "src stays an integer rect." },
 
-    { "DrawPoint",                (PyCFunction)PySDL_Renderer_DrawPoint,                METH_VARARGS },
-    { "DrawPoints",               (PyCFunction)PySDL_Renderer_DrawPoints,               METH_O       },
-    { "DrawLine",                 (PyCFunction)PySDL_Renderer_DrawLine,                 METH_VARARGS },
-    { "DrawLines",                (PyCFunction)PySDL_Renderer_DrawLines,                METH_O       },
-    { "DrawRect",                 (PyCFunction)PySDL_Renderer_DrawRect,                 METH_O       },
-    { "DrawRects",                (PyCFunction)PySDL_Renderer_DrawRects,                METH_O       },
-    { "FillRect",                 (PyCFunction)PySDL_Renderer_FillRect,                 METH_O       },
-    { "FillRects",                (PyCFunction)PySDL_Renderer_FillRects,                METH_O       },
+    { "DrawPoint",                (PyCFunction)PySDL_Renderer_DrawPoint,                METH_VARARGS,
+      "DrawPoint($self, x, y, /)\n--\n\n"
+      "Draw a point in the draw colour.\n"
+      "\n"
+      "Like every Draw / Fill method this takes int or float coordinates and\n"
+      "uses the draw colour and draw blend mode." },
+    { "DrawPoints",               (PyCFunction)PySDL_Renderer_DrawPoints,               METH_O,
+      "DrawPoints($self, points, /)\n--\n\n"
+      "Draw each (x, y) point in a list." },
+    { "DrawLine",                 (PyCFunction)PySDL_Renderer_DrawLine,                 METH_VARARGS,
+      "DrawLine($self, x1, y1, x2, y2, /)\n--\n\n"
+      "Draw a line from (x1, y1) to (x2, y2)." },
+    { "DrawLines",                (PyCFunction)PySDL_Renderer_DrawLines,                METH_O,
+      "DrawLines($self, points, /)\n--\n\n"
+      "Draw connected lines through a list of (x, y) points." },
+    { "DrawRect",                 (PyCFunction)PySDL_Renderer_DrawRect,                 METH_O,
+      "DrawRect($self, rect, /)\n--\n\n"
+      "Draw the outline of rect (x, y, w, h), or of the whole target if rect\n"
+      "is None." },
+    { "DrawRects",                (PyCFunction)PySDL_Renderer_DrawRects,                METH_O,
+      "DrawRects($self, rects, /)\n--\n\n"
+      "Draw the outline of each (x, y, w, h) rect in a list." },
+    { "FillRect",                 (PyCFunction)PySDL_Renderer_FillRect,                 METH_O,
+      "FillRect($self, rect, /)\n--\n\n"
+      "Fill rect (x, y, w, h), or the whole target if rect is None." },
+    { "FillRects",                (PyCFunction)PySDL_Renderer_FillRects,                METH_O,
+      "FillRects($self, rects, /)\n--\n\n"
+      "Fill each (x, y, w, h) rect in a list." },
 #if SDL_VERSION_ATLEAST(2,0,18)
-    { "RenderGeometry",           (PyCFunction)PySDL_Renderer_RenderGeometry,           METH_VARARGS | METH_KEYWORDS },
+    { "RenderGeometry",           (PyCFunction)PySDL_Renderer_RenderGeometry,           METH_VARARGS | METH_KEYWORDS,
+      "RenderGeometry($self, texture, vertices, indices=None)\n--\n\n"
+      "Draw triangles from a list of vertices, textured with a Texture or\n"
+      "untextured if texture is None.\n"
+      "\n"
+      "Each vertex is (position, color[, tex_coord]): position (x, y) in\n"
+      "floats, color (r, g, b[, a]) and tex_coord (u, v) from 0.0 to 1.0,\n"
+      "default (0, 0). Without indices each three vertices make a triangle;\n"
+      "indices is a list of ints into vertices, three per triangle. Raises\n"
+      "ValueError for a vertex of the wrong length.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
 #endif
 
-    { "SetRenderDrawColor",       (PyCFunction)PySDL_Renderer_SetRenderDrawColor,       METH_VARARGS },
-    { "GetRenderDrawColor",       (PyCFunction)PySDL_Renderer_GetRenderDrawColor,       METH_NOARGS  },
-    { "SetRenderDrawBlendMode",   (PyCFunction)PySDL_Renderer_SetRenderDrawBlendMode,   METH_O       },
-    { "GetRenderDrawBlendMode",   (PyCFunction)PySDL_Renderer_GetRenderDrawBlendMode,   METH_NOARGS  },
+    { "SetRenderDrawColor",       (PyCFunction)PySDL_Renderer_SetRenderDrawColor,       METH_VARARGS,
+      "SetRenderDrawColor($self, r, g, b, a=255, /)\n--\n\n"
+      "Set the colour used by Clear() and the Draw / Fill methods; each\n"
+      "0-255." },
+    { "GetRenderDrawColor",       (PyCFunction)PySDL_Renderer_GetRenderDrawColor,       METH_NOARGS,
+      "GetRenderDrawColor($self, /)\n--\n\n"
+      "Return the draw colour as (r, g, b, a)." },
+    { "SetRenderDrawBlendMode",   (PyCFunction)PySDL_Renderer_SetRenderDrawBlendMode,   METH_O,
+      "SetRenderDrawBlendMode($self, mode, /)\n--\n\n"
+      "Set the blend mode (SDL2.BLENDMODE_*) of the Draw / Fill methods." },
+    { "GetRenderDrawBlendMode",   (PyCFunction)PySDL_Renderer_GetRenderDrawBlendMode,   METH_NOARGS,
+      "GetRenderDrawBlendMode($self, /)\n--\n\n"
+      "Return the draw blend mode (SDL2.BLENDMODE_*)." },
 
-    { "RenderSetViewport",        (PyCFunction)PySDL_Renderer_SetViewport,              METH_O       },
-    { "RenderGetViewport",        (PyCFunction)PySDL_Renderer_GetViewport,              METH_NOARGS  },
-    { "RenderSetClipRect",        (PyCFunction)PySDL_Renderer_SetClipRect,              METH_O       },
-    { "RenderGetClipRect",        (PyCFunction)PySDL_Renderer_GetClipRect,              METH_NOARGS  },
-    { "RenderIsClipEnabled",      (PyCFunction)PySDL_Renderer_IsClipEnabled,            METH_NOARGS  },
-    { "RenderSetScale",           (PyCFunction)PySDL_Renderer_SetScale,                 METH_VARARGS },
-    { "RenderGetScale",           (PyCFunction)PySDL_Renderer_GetScale,                 METH_NOARGS  },
-    { "RenderSetLogicalSize",     (PyCFunction)PySDL_Renderer_SetLogicalSize,           METH_VARARGS },
-    { "RenderGetLogicalSize",     (PyCFunction)PySDL_Renderer_GetLogicalSize,           METH_NOARGS  },
-    { "RenderSetIntegerScale",    (PyCFunction)PySDL_Renderer_SetIntegerScale,          METH_O       },
-    { "RenderGetIntegerScale",    (PyCFunction)PySDL_Renderer_GetIntegerScale,          METH_NOARGS  },
+    { "RenderSetViewport",        (PyCFunction)PySDL_Renderer_SetViewport,              METH_O,
+      "RenderSetViewport($self, rect, /)\n--\n\n"
+      "Draw into rect (x, y, w, h) of the target, with coordinates relative\n"
+      "to its corner; None means the whole target." },
+    { "RenderGetViewport",        (PyCFunction)PySDL_Renderer_GetViewport,              METH_NOARGS,
+      "RenderGetViewport($self, /)\n--\n\n"
+      "Return the viewport as (x, y, w, h)." },
+    { "RenderSetClipRect",        (PyCFunction)PySDL_Renderer_SetClipRect,              METH_O,
+      "RenderSetClipRect($self, rect, /)\n--\n\n"
+      "Clip drawing to rect (x, y, w, h), relative to the viewport, or turn\n"
+      "clipping off with None." },
+    { "RenderGetClipRect",        (PyCFunction)PySDL_Renderer_GetClipRect,              METH_NOARGS,
+      "RenderGetClipRect($self, /)\n--\n\n"
+      "Return the clip rectangle as (x, y, w, h); (0, 0, 0, 0) when\n"
+      "clipping is off." },
+    { "RenderIsClipEnabled",      (PyCFunction)PySDL_Renderer_IsClipEnabled,            METH_NOARGS,
+      "RenderIsClipEnabled($self, /)\n--\n\n"
+      "Return True if clipping is on." },
+    { "RenderSetScale",           (PyCFunction)PySDL_Renderer_SetScale,                 METH_VARARGS,
+      "RenderSetScale($self, scale_x, scale_y, /)\n--\n\n"
+      "Scale all drawing coordinates by scale_x and scale_y." },
+    { "RenderGetScale",           (PyCFunction)PySDL_Renderer_GetScale,                 METH_NOARGS,
+      "RenderGetScale($self, /)\n--\n\n"
+      "Return the drawing scale as (scale_x, scale_y)." },
+    { "RenderSetLogicalSize",     (PyCFunction)PySDL_Renderer_SetLogicalSize,           METH_VARARGS,
+      "RenderSetLogicalSize($self, w, h, /)\n--\n\n"
+      "Draw at a resolution of w x h, scaled and letterboxed to fit the\n"
+      "output; (0, 0) turns it off.\n"
+      "\n"
+      "This sets the scale and viewport." },
+    { "RenderGetLogicalSize",     (PyCFunction)PySDL_Renderer_GetLogicalSize,           METH_NOARGS,
+      "RenderGetLogicalSize($self, /)\n--\n\n"
+      "Return the logical size as (w, h); (0, 0) if none is set." },
+    { "RenderSetIntegerScale",    (PyCFunction)PySDL_Renderer_SetIntegerScale,          METH_O,
+      "RenderSetIntegerScale($self, enable, /)\n--\n\n"
+      "Scale a logical size by whole numbers only (enable is any truthy\n"
+      "value)." },
+    { "RenderGetIntegerScale",    (PyCFunction)PySDL_Renderer_GetIntegerScale,          METH_NOARGS,
+      "RenderGetIntegerScale($self, /)\n--\n\n"
+      "Return True if integer scaling is on." },
 
-    { "SetRenderTarget",          (PyCFunction)PySDL_Renderer_SetRenderTarget,          METH_O       },
-    { "GetRenderTarget",          (PyCFunction)PySDL_Renderer_GetRenderTarget,          METH_NOARGS  },
-    { "RenderTargetSupported",    (PyCFunction)PySDL_Renderer_RenderTargetSupported,    METH_NOARGS  },
-    { "RenderReadPixels",         (PyCFunction)PySDL_Renderer_ReadPixels,               METH_VARARGS | METH_KEYWORDS },
+    { "SetRenderTarget",          (PyCFunction)PySDL_Renderer_SetRenderTarget,          METH_O,
+      "SetRenderTarget($self, texture, /)\n--\n\n"
+      "Draw into a Texture made with SDL2.TEXTUREACCESS_TARGET, or into the\n"
+      "window again with None.\n"
+      "\n"
+      "The Renderer keeps a reference to the texture while it is the\n"
+      "target. Raises TypeError for anything but a Texture or None." },
+    { "GetRenderTarget",          (PyCFunction)PySDL_Renderer_GetRenderTarget,          METH_NOARGS,
+      "GetRenderTarget($self, /)\n--\n\n"
+      "Return the target Texture, or None when drawing to the window.\n"
+      "\n"
+      "Only a texture set with this object's SetRenderTarget() is returned;\n"
+      "any other target also gives None." },
+    { "RenderTargetSupported",    (PyCFunction)PySDL_Renderer_RenderTargetSupported,    METH_NOARGS,
+      "RenderTargetSupported($self, /)\n--\n\n"
+      "Return True if the renderer can draw into textures." },
+    { "RenderReadPixels",         (PyCFunction)PySDL_Renderer_ReadPixels,               METH_VARARGS | METH_KEYWORDS,
+      "RenderReadPixels($self, rect=None, format=SDL2.PIXELFORMAT_ARGB8888)\n--\n\n"
+      "Return the pixels of rect (x, y, w, h) of the target, or of the whole\n"
+      "output if rect is None, as bytes in format.\n"
+      "\n"
+      "The rows are packed: w times the bytes per pixel each. Slow; meant\n"
+      "for screenshots and tests, not every frame." },
 
-    { "GetRendererInfo",          (PyCFunction)PySDL_Renderer_GetRendererInfo,          METH_NOARGS  },
-    { "GetRendererOutputSize",    (PyCFunction)PySDL_Renderer_GetRendererOutputSize,    METH_NOARGS  },
+    { "GetRendererInfo",          (PyCFunction)PySDL_Renderer_GetRendererInfo,          METH_NOARGS,
+      "GetRendererInfo($self, /)\n--\n\n"
+      "Return (name, flags, formats, max_texture_width, max_texture_height).\n"
+      "\n"
+      "name is the driver name, flags its SDL2.RENDERER_* bits and formats a\n"
+      "list of the SDL2.PIXELFORMAT_* values its textures support." },
+    { "GetRendererOutputSize",    (PyCFunction)PySDL_Renderer_GetRendererOutputSize,    METH_NOARGS,
+      "GetRendererOutputSize($self, /)\n--\n\n"
+      "Return the size in pixels of what the renderer draws into (the target\n"
+      "texture, else the window or surface) as (w, h).\n"
+      "\n"
+      "On a high-DPI display this can exceed the window's size." },
 #if SDL_VERSION_ATLEAST(2,0,8)
-    { "RenderGetMetalLayer",      (PyCFunction)PySDL_Renderer_RenderGetMetalLayer,      METH_NOARGS  },
-    { "RenderGetMetalCommandEncoder", (PyCFunction)PySDL_Renderer_RenderGetMetalCommandEncoder, METH_NOARGS },
+    { "RenderGetMetalLayer",      (PyCFunction)PySDL_Renderer_RenderGetMetalLayer,      METH_NOARGS,
+      "RenderGetMetalLayer($self, /)\n--\n\n"
+      "Return the CAMetalLayer of a Metal renderer as an int address, or None\n"
+      "for any other renderer.\n"
+      "\n"
+      "Requires SDL >= 2.0.8." },
+    { "RenderGetMetalCommandEncoder", (PyCFunction)PySDL_Renderer_RenderGetMetalCommandEncoder, METH_NOARGS,
+      "RenderGetMetalCommandEncoder($self, /)\n--\n\n"
+      "Return the current Metal render command encoder as an int address, or\n"
+      "None for any other renderer.\n"
+      "\n"
+      "Requires SDL >= 2.0.8." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,18)
-    { "RenderSetVSync",           (PyCFunction)PySDL_Renderer_RenderSetVSync,           METH_O       },
-    { "RenderWindowToLogical",    (PyCFunction)PySDL_Renderer_RenderWindowToLogical,    METH_O       },
-    { "RenderLogicalToWindow",    (PyCFunction)PySDL_Renderer_RenderLogicalToWindow,    METH_O       },
-    { "RenderGeometryRaw",        (PyCFunction)PySDL_Renderer_RenderGeometryRaw,        METH_VARARGS | METH_KEYWORDS },
+    { "RenderSetVSync",           (PyCFunction)PySDL_Renderer_RenderSetVSync,           METH_O,
+      "RenderSetVSync($self, vsync, /)\n--\n\n"
+      "Turn vsync on or off (vsync is any truthy value).\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "RenderWindowToLogical",    (PyCFunction)PySDL_Renderer_RenderWindowToLogical,    METH_O,
+      "RenderWindowToLogical($self, point, /)\n--\n\n"
+      "Convert a window point (x, y) in ints to drawing coordinates; return\n"
+      "(x, y) in floats.\n"
+      "\n"
+      "Accounts for the logical size, scale and viewport, e.g. to find what\n"
+      "the mouse is over.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "RenderLogicalToWindow",    (PyCFunction)PySDL_Renderer_RenderLogicalToWindow,    METH_O,
+      "RenderLogicalToWindow($self, point, /)\n--\n\n"
+      "Convert a drawing point (x, y) in floats to window coordinates;\n"
+      "return (x, y) in ints.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
+    { "RenderGeometryRaw",        (PyCFunction)PySDL_Renderer_RenderGeometryRaw,        METH_VARARGS | METH_KEYWORDS,
+      "RenderGeometryRaw($self, texture, xy, color, uv=None, indices=None, *, num_vertices=-1, xy_stride=8, color_stride=4, uv_stride=8, index_size=4)\n--\n\n"
+      "Draw triangles straight from buffers (bytes, array, numpy, ...),\n"
+      "without copying them.\n"
+      "\n"
+      "texture is a Texture or None. xy holds float32 (x, y) positions, color\n"
+      "RGBA bytes (color_stride=0: one colour for every vertex), uv float32\n"
+      "(u, v) texture coordinates and indices unsigned ints of index_size\n"
+      "(1, 2 or 4) bytes; without indices each three vertices make a\n"
+      "triangle. Each stride is the byte distance from one vertex to the\n"
+      "next. num_vertices < 0 means len(xy) // xy_stride. Raises ValueError\n"
+      "if a buffer is too short or misaligned (xy and uv need 4-byte\n"
+      "alignment, indices index_size) or a stride is invalid.\n"
+      "\n"
+      "Requires SDL >= 2.0.18." },
 #endif
 #if SDL_VERSION_ATLEAST(2,0,22)
-    { "RenderGetWindow",          (PyCFunction)PySDL_Renderer_RenderGetWindow,          METH_NOARGS  },
+    { "RenderGetWindow",          (PyCFunction)PySDL_Renderer_RenderGetWindow,          METH_NOARGS,
+      "RenderGetWindow($self, /)\n--\n\n"
+      "Return the Window this renderer draws into, or None for a software\n"
+      "renderer.\n"
+      "\n"
+      "The result is a new borrowed wrapper: dropping it does not destroy the\n"
+      "window, and it is invalidated when the owning Window is dropped.\n"
+      "\n"
+      "Requires SDL >= 2.0.22." },
 #endif
 
     { NULL }
@@ -135,7 +324,18 @@ PyTypeObject PySDL_Renderer_Type = {
     .tp_basicsize = sizeof(PySDL_Renderer),
     .tp_dealloc   = (destructor)PySDL_Renderer_Type_dealloc,
     .tp_flags     = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc       = "SDL2.Renderer(window, index=-1, flags=0)",
+    .tp_doc       = "Renderer(window, index=-1, flags=0)\n--\n\n"
+                    "A 2D renderer that draws into a Window, usually on the GPU.\n"
+                    "\n"
+                    "index picks the render driver (-1: the first that supports flags);\n"
+                    "flags is SDL2.RENDERER_* bits or-ed together. Window.CreateRenderer(),\n"
+                    "SDL2.CreateWindowAndRenderer() and SDL2.CreateSoftwareRenderer() (into\n"
+                    "a Surface) also return one.\n"
+                    "\n"
+                    "The renderer is destroyed when this object is dropped, and that frees\n"
+                    "every Texture made from it: those Texture objects stay but raise.\n"
+                    "Window.GetRenderer() returns a borrowed wrapper that does not\n"
+                    "destroy the renderer and is invalidated along with it.",
     .tp_methods   = PySDL_Renderer_methods,
     .tp_init      = (initproc)PySDL_Renderer_Type_init,
     .tp_new       = PyType_GenericNew,
